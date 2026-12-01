@@ -1,0 +1,63 @@
+# ---------------------------------------------------------------- secrets and local deploy state (never commit)
+# Holds the setup password and your AWS deploy settings (written by deploy.py, or copied from the example).
+backend/samconfig.toml
+# deploy.py's remembered answers (GitHub user, region, API URL...).
+deploy.local.json
+# Environment files: ignored by default, except the two non-secret ones the builds need.
+.env
+.env.*
+!frontend/.env.development
+!frontend/.env.lan
+*.local
+# Keys and credentials, just in case.
+*.pem
+*.key
+credentials
+credentials.json
+.aws/
+
+# ---------------------------------------------------------------- build output
+frontend/dist/
+backend/.aws-sam/
+packaged.yaml
+packaged-template.yaml
+
+# ---------------------------------------------------------------- dependencies
+node_modules/
+.venv/
+venv/
+env/
+
+# ---------------------------------------------------------------- Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---------------------------------------------------------------- Node / Vite
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.vite/
+*.tsbuildinfo
+
+# ---------------------------------------------------------------- logs
+*.log
+logs/
+
+# ---------------------------------------------------------------- editors and OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------------------------------------------------------- Claude Code personal settings
+.claude/settings.local.json
