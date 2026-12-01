@@ -1,0 +1,21 @@
+# Copy to samconfig.toml (git-ignored: it holds your init password) and fill in, then:
+#   cd backend && sam build && sam deploy
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "family-gift-exchange"
+region = "us-east-1"
+resolve_s3 = true
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+parameter_overrides = [
+  "InitPassword=change-me-to-something-long",
+  "SenderEmail=santa@example.com",
+  "AppBaseUrl=https://YOUR_GITHUB_USER.github.io/family-gift-exchange/",
+  "AllowedOrigin=https://YOUR_GITHUB_USER.github.io",
+  "EmailMode=ses",
+  # Optional:
+  # "ReminderSchedule=cron(0 16 ? * SAT *)",  # weekly reminders, UTC
+  # "NightlySchedule=cron(0 7 * * ? *)",       # nightly check for two people buying for the same person, UTC
+  # "CapacityUnits=5",                         # DynamoDB RCU/WCU; always free up to 25 each per account
+]

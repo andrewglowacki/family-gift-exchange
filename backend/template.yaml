@@ -1,0 +1,116 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Family gift exchange: Lambda (Function URL) + DynamoDB + SES + a weekly EventBridge reminder.
+  Built for the always-free tier: no API Gateway (its free tier ends after 12 months), provisioned
+  DynamoDB capacity inside the always-free 25 RCU / 25 WCU, a 128 MB ARM Lambda, and short log retention.
+  Schedules: weekly gift-idea reminders and a nightly check for clashing "buying for" claims.
+
+Parameters:
+  InitPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Password that lets someone create a new, empty exchange. Grants no other access.
+  SenderEmail:
+    Type: String
+    Description: SES-verified address the emails are sent from, e.g. santa@yourdomain.com
+  AppBaseUrl:
+    Type: String
+    Description: Public URL of the web UI, e.g. https://yourname.github.io/family-gift-exchange/
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: Origin allowed to call the API (CORS), e.g. https://yourname.github.io
+  EmailMode:
+    Type: String
+    Default: ses
+    AllowedValues: [ses, log]
+    Description: "'log' writes emails to CloudWatch Logs instead of sending them (testing)."
+  ReminderSchedule:
+    Type: String
+    Default: cron(0 16 ? * SAT *)
+    Description: When weekly reminders go out (UTC). Default Saturday 16:00 UTC. Only exchanges with reminders on are emailed.
+  NightlySchedule:
+    Type: String
+    Default: cron(0 7 * * ? *)
+    Description: When the nightly checks run (UTC). Default 07:00 UTC (overnight in the Americas).
+  CapacityUnits:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 25
+    Description: DynamoDB read and write capacity units. Always free up to 25 each per account in total.
+
+Resources:
+  GiftTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref CapacityUnits
+        WriteCapacityUnits: !Ref CapacityUnits
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+
+  GiftFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.handler
+      Runtime: python3.12
+      Architectures: [arm64]
+      MemorySize: 128
+      Timeout: 60
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref GiftTable
+          INIT_PASSWORD: !Ref InitPassword
+          SENDER_EMAIL: !Ref SenderEmail
+          APP_BASE_URL: !Ref AppBaseUrl
+          EMAIL_MODE: !Ref EmailMode
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref GiftTable
+        - Statement:
+            - Effect: Allow
+              Action: [ses:SendEmail]
+              Resource: "*"
+      # SAM adds the public resource policy that an AuthType NONE function URL needs.
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins: [!Ref AllowedOrigin]
+          AllowMethods: [POST]
+          AllowHeaders: [content-type]
+          MaxAge: 86400
+      Events:
+        WeeklyReminders:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: !Ref ReminderSchedule
+            Input: '{"op": "weeklyReminders"}'
+        NightlyChecks:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: !Ref NightlySchedule
+            Input: '{"op": "nightlyChecks"}'
+
+  GiftFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GiftFunction}
+      RetentionInDays: 14
+
+Outputs:
+  ApiUrl:
+    Description: Set this as the API_URL repository variable (it becomes VITE_API_URL in the build)
+    Value: !GetAtt GiftFunctionUrl.FunctionUrl
+  TableName:
+    Value: !Ref GiftTable

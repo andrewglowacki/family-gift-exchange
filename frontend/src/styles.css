@@ -1,0 +1,108 @@
+:root {
+  --xmas-red: #b3001b;
+  --xmas-red-dark: #8a0015;
+  --xmas-green: #1f6f3f;
+  --xmas-green-dark: #154d2c;
+  --xmas-gold: #d4a017;
+  --xmas-cream: #fffaf0;
+  --bs-body-font-family: "Nunito", system-ui, sans-serif;
+  --bs-primary: var(--xmas-green);
+  --bs-link-color: var(--xmas-green);
+  --bs-link-hover-color: var(--xmas-red);
+}
+
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 20% 10%, rgba(255, 255, 255, .7), transparent 40%),
+    linear-gradient(180deg, #f6efe2 0%, var(--xmas-cream) 60%);
+}
+
+.festive-title, h1, h2, .navbar-brand {
+  font-family: "Mountains of Christmas", cursive;
+  font-weight: 700;
+}
+
+.navbar-festive {
+  background: linear-gradient(90deg, var(--xmas-red-dark), var(--xmas-red));
+  border-bottom: 4px solid var(--xmas-gold);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .2);
+}
+.navbar-festive .navbar-brand { color: #fff; font-size: 1.8rem; }
+
+.candy-stripe {
+  height: 8px;
+  background: repeating-linear-gradient(45deg, var(--xmas-red) 0 12px, #fff 12px 24px, var(--xmas-green) 24px 36px, #fff 36px 48px);
+}
+
+.btn-xmas, .btn-xmas-red {
+  --bs-btn-color: #fff;
+  --bs-btn-hover-color: #fff;
+  --bs-btn-active-color: #fff;
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-opacity: .55;
+}
+.btn-xmas {
+  --bs-btn-bg: var(--xmas-green); --bs-btn-border-color: var(--xmas-green-dark);
+  --bs-btn-hover-bg: var(--xmas-green-dark); --bs-btn-hover-border-color: var(--xmas-green-dark);
+  --bs-btn-active-bg: var(--xmas-green-dark); --bs-btn-active-border-color: var(--xmas-green-dark);
+  --bs-btn-disabled-bg: var(--xmas-green); --bs-btn-disabled-border-color: var(--xmas-green-dark);
+}
+.btn-xmas-red {
+  --bs-btn-bg: var(--xmas-red); --bs-btn-border-color: var(--xmas-red-dark);
+  --bs-btn-hover-bg: var(--xmas-red-dark); --bs-btn-hover-border-color: var(--xmas-red-dark);
+  --bs-btn-active-bg: var(--xmas-red-dark); --bs-btn-active-border-color: var(--xmas-red-dark);
+  --bs-btn-disabled-bg: var(--xmas-red); --bs-btn-disabled-border-color: var(--xmas-red-dark);
+}
+
+.card-festive {
+  border: 2px solid var(--xmas-green);
+  border-radius: 14px;
+  box-shadow: 0 4px 14px rgba(31, 111, 63, .12);
+  background: #fff;
+}
+.card-festive > .card-header {
+  background: var(--xmas-green);
+  color: #fff;
+  border-radius: 11px 11px 0 0;
+  font-weight: 700;
+}
+.card-festive.red { border-color: var(--xmas-red); }
+.card-festive.red > .card-header { background: var(--xmas-red); }
+
+.hero {
+  text-align: center;
+  padding: 2.5rem 1rem 1.5rem;
+}
+.hero h1 { font-size: clamp(2.4rem, 6vw, 4rem); color: var(--xmas-red); text-shadow: 2px 2px 0 #fff; }
+
+.nav-pills .nav-link { color: var(--xmas-green); font-weight: 700; }
+.nav-pills .nav-link.active { background: var(--xmas-red); }
+
+.assignment-card {
+  border: 3px dashed var(--xmas-gold);
+  background: linear-gradient(135deg, #fff 0%, #fff7e0 100%);
+  border-radius: 16px;
+}
+.assignment-name { font-family: "Mountains of Christmas", cursive; font-size: 2.6rem; color: var(--xmas-red); }
+
+.gift-list { list-style: none; padding-left: 0; margin: 0; }
+.gift-list li { padding: .35rem 0; border-bottom: 1px dotted #ddd; }
+.gift-list li:last-child { border-bottom: none; }
+.gift-list li::before { content: "🎁"; margin-right: .5rem; }
+
+.person-card.me { border-color: var(--xmas-gold); box-shadow: 0 0 0 3px rgba(212, 160, 23, .3); }
+
+.badge-family { background: var(--xmas-green); }
+.badge-admin { background: var(--xmas-gold); color: #222; }
+
+.toast-stack { position: fixed; top: 1rem; right: 1rem; z-index: 2000; max-width: 360px; }
+
+.modal-backdrop-vue { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 1050; }
+.modal.d-block { z-index: 1055; }
+
+.reveal-blur { filter: blur(6px); user-select: none; }
+
+.link-box { font-family: monospace; font-size: .85rem; word-break: break-all; }
+
+#app { position: relative; z-index: 1; padding-bottom: 110px; }
