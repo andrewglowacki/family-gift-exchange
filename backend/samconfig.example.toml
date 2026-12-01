@@ -1,4 +1,4 @@
-# Copy to samconfig.toml (git-ignored: it holds your init password) and fill in, then:
+# Copy to samconfig.toml (git-ignored: it holds your passwords) and fill in, then:
 #   cd backend && sam build && sam deploy
 version = 0.1
 
@@ -10,12 +10,16 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 parameter_overrides = [
   "InitPassword=change-me-to-something-long",
-  "SenderEmail=santa@example.com",
+  "SenderEmail=ourfamilysanta@gmail.com",
+  # Gmail: turn on 2-Step Verification for that account, then create an app password at
+  # https://myaccount.google.com/apppasswords and paste its 16 letters here, without the spaces.
+  "SmtpPassword=abcdefghijklmnop",
   "AppBaseUrl=https://YOUR_GITHUB_USER.github.io/family-gift-exchange/",
   "AllowedOrigin=https://YOUR_GITHUB_USER.github.io",
-  "EmailMode=ses",
+  "EmailMode=gmail",          # or "ses" (Amazon SES), or "log" (CloudWatch Logs only, for testing)
   # Optional:
   # "ReminderSchedule=cron(0 16 ? * SAT *)",  # weekly reminders, UTC
   # "NightlySchedule=cron(0 7 * * ? *)",       # nightly check for two people buying for the same person, UTC
+  # "SenderName=\"The North Pole\"",          # display name on the emails (keep the \" quotes)
   # "CapacityUnits=5",                         # DynamoDB RCU/WCU; always free up to 25 each per account
 ]

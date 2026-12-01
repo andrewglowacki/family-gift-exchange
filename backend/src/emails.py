@@ -1,4 +1,4 @@
-"""Email templates and senders (SES in AWS, an in-memory log for tests and local dev)."""
+"""Email templates and senders: Gmail (or any SMTP server), SES, or an in-memory log for tests and local dev."""
 
 import html
 import logging
@@ -48,8 +48,74 @@ class SesMailer:
         )
 
 
+class SmtpMailer:
+    """Sends through an SMTP server over SSL: by default Gmail, signed in with an app password.
+
+    One connection is opened on the first email and reused for the rest of the batch (an invitation run
+    sends one email per person); if the server has dropped it in between, it reconnects once.
+    """
+
+    def __init__(self, sender=None, password=None, user=None, host=None, port=None, name=None, smtp=None):
+        import smtplib
+
+        self.sender = sender or os.environ["SENDER_EMAIL"]
+        self.user = user or os.environ.get("SMTP_USER") or self.sender
+        # Google shows app passwords as four groups of four letters; the spaces aren't part of it.
+        self.password = (password if password is not None else os.environ.get("SMTP_PASSWORD", "")).replace(" ", "")
+        self.host = host or os.environ.get("SMTP_HOST") or "smtp.gmail.com"
+        self.port = int(port or os.environ.get("SMTP_PORT") or 465)
+        self.name = name if name is not None else os.environ.get("SENDER_NAME", "Family Gift Exchange")
+        self._smtp_class = smtp or smtplib.SMTP_SSL
+        self._disconnected = smtplib.SMTPServerDisconnected
+        self._conn = None
+
+    def _connect(self):
+        conn = self._smtp_class(self.host, self.port, timeout=20)
+        conn.login(self.user, self.password)
+        self._conn = conn
+        return conn
+
+    def send(self, to, subject, html_body, text_body, cc=None):
+        from email.message import EmailMessage
+        from email.utils import formataddr, make_msgid
+
+        to = list(to)
+        cc = [c for c in (cc or []) if c.lower() not in {t.lower() for t in to}]
+        msg = EmailMessage()
+        msg["From"] = formataddr((self.name, self.sender)) if self.name else self.sender
+        msg["To"] = ", ".join(to)
+        if cc:
+            msg["Cc"] = ", ".join(cc)
+        msg["Subject"] = subject
+        msg["Message-ID"] = make_msgid(domain=self.sender.rsplit("@", 1)[-1])
+        msg.set_content(text_body)
+        msg.add_alternative(html_body, subtype="html")
+        if self._conn is None:
+            self._connect().send_message(msg)
+            return
+        try:
+            self._conn.send_message(msg)
+        except (self._disconnected, ConnectionError):
+            # The reused connection went stale (Lambda freezes between invocations): reconnect once.
+            self.close()
+            self._connect().send_message(msg)
+
+    def close(self):
+        if self._conn is not None:
+            try:
+                self._conn.quit()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+
+
 def make_mailer():
-    return LogMailer() if os.environ.get("EMAIL_MODE", "ses") == "log" else SesMailer()
+    mode = os.environ.get("EMAIL_MODE", "ses")
+    if mode == "log":
+        return LogMailer()
+    if mode in ("gmail", "smtp"):
+        return SmtpMailer()
+    return SesMailer()
 
 
 # ---------------------------------------------------------------- templates

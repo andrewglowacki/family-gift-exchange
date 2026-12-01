@@ -679,6 +679,15 @@ def handler(event, context):
             return {"reminded": app.weekly_reminders()}
         if event.get("op") == "nightlyChecks":
             return {"emailed": app.nightly_checks()}
+        if event.get("op") == "testEmail":  # `aws lambda invoke` only (needs AWS credentials); emails the sender itself
+            sender = os.environ.get("SENDER_EMAIL", "")
+            try:
+                app.mailer.send([sender], "Gift exchange test email", "<p>Ho ho ho! The gift exchange can send email.</p>",
+                                "Ho ho ho! The gift exchange can send email.")
+            except Exception as err:  # noqa: BLE001
+                log.exception("test email failed")
+                return {"error": f"{type(err).__name__}: {err}"}
+            return {"sent": sender}
         return {"error": "unknown event"}
 
     if (event["requestContext"].get("http") or {}).get("method") != "POST":

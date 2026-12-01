@@ -7,7 +7,7 @@ looking thin. There are no logins and no passwords for members: everyone gets a 
 ```
  GitHub Pages (Vue 3 + Vite + Bootstrap)  ──POST──►  Lambda Function URL (Python 3.12, 128 MB, arm64)
                                                         ├── DynamoDB (one table, provisioned 5/5)
- EventBridge Scheduler (weekly) ───────────────────────►├── SES (email)
+ EventBridge Scheduler (weekly, nightly) ──────────────►├── Gmail (or SES) for email
 ```
 
 ## Who sees what
@@ -64,7 +64,9 @@ one family at a time sets families too. People already on the list (same name an
 | **128 MB arm64 Lambda, 14-day log retention** | Cheapest compute, and logs don't pile up. |
 | **EventBridge Scheduler** | 14 million free invocations a month; this uses about 35 (weekly reminders + nightly checks). |
 
-The only thing that isn't free is **SES**: about $0.10 per 1,000 emails, so a family season costs pennies.
+Email goes through **Gmail** by default: free (up to about 500 a day), with no domain or AWS approval
+needed. Amazon SES is still available (`EmailMode=ses`) at about $0.10 per 1,000 emails, but new SES
+accounts can only email verified addresses until AWS grants production access.
 
 ### API
 | key | op | args → result |
@@ -110,20 +112,27 @@ Data lives in memory only, and emails are printed to the console instead of bein
 ```bash
 python deploy.py            # Windows; `python3 deploy.py` elsewhere. Add --dry-run to preview every command.
 ```
-It checks your tools and AWS sign-in, verifies your sender email in SES, deploys the backend, creates the GitHub
+It checks your tools and AWS sign-in, tests your Gmail app password (or verifies an SES sender), deploys the backend, creates the GitHub
 repository, sets the `API_URL` variable, turns on GitHub Pages, publishes the page and checks it all works.
 It asks before each command and is safe to re-run (`--from N` resumes at step N). The manual steps it automates:
 
-### 1. Email (SES)
-1. In the SES console, verify the address (or domain) you'll send from.
-2. New SES accounts are in the **sandbox**: they can only send *to* verified addresses. Either verify
-   each family member's address, or request production access (a short form, usually approved in about a day).
+### 1. Email (Gmail)
+1. Pick the Gmail account the emails come from. A separate one, like `ourfamilysanta@gmail.com`, keeps it tidy.
+2. Turn on **2-Step Verification** for it (myaccount.google.com/security).
+3. Create an **app password** at <https://myaccount.google.com/apppasswords>. Its 16 letters go in
+   `SmtpPassword` (without the spaces), with `SenderEmail` set to the Gmail address and `EmailMode=gmail`.
+   Your normal Google password won't work here.
+
+**Using Amazon SES instead** (`EmailMode=ses`): verify the sender address (or a domain) in the SES console.
+New SES accounts are in the **sandbox** and can only send *to* verified addresses, so either verify each
+family member's address or request production access. In practice, the console offers that only once
+you've verified a domain.
 
 ### 2. Backend (AWS SAM)
 ```bash
 cd backend
 cp samconfig.example.toml samconfig.toml   # git-ignored: holds your setup password
-# edit samconfig.toml: InitPassword, SenderEmail, AppBaseUrl, AllowedOrigin, region
+# edit samconfig.toml: InitPassword, SenderEmail, SmtpPassword, AppBaseUrl, AllowedOrigin, region
 sam build && sam deploy
 ```
 Note the `ApiUrl` output (the Function URL). `EmailMode=log` writes emails to CloudWatch Logs instead
@@ -163,7 +172,7 @@ Open `https://<you>.github.io/<repo>/#/elf-workshop`, enter the setup password, 
 backend/
   src/app.py         operations and business rules; Lambda handler (HTTP + weekly schedule)
   src/pairing.py     name drawing (bipartite matching; families, pins, avoids A↔B swaps)
-  src/emails.py      festive HTML + text emails, reminder quips; SES / log senders
+  src/emails.py      festive HTML + text emails, reminder quips; Gmail (SMTP) / SES / log senders
   src/store.py       DynamoDB single-table store (+ in-memory store for tests/dev)
   template.yaml      SAM: table, Lambda + Function URL, weekly schedule, log group
   dev_server.py      local API server

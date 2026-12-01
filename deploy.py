@@ -7,13 +7,14 @@
 
 It explains each step, asks before running anything, and is safe to re-run: finished steps are detected
 and skipped. Your answers (except the setup password) are remembered in deploy.local.json (git-ignored).
-The setup password is only written to backend/samconfig.toml, which is also git-ignored.
+The setup password and the Gmail app password are only written to backend/samconfig.toml, which is also git-ignored.
 
 Steps
   1. Check tools            git, AWS CLI, SAM CLI, GitHub CLI (+ Node.js if building the UI locally)
   2. Check AWS sign-in      `aws sts get-caller-identity`
-  3. Your settings          GitHub user/repo, AWS region, sender email, setup password, hosting choice
-  4. Email (SES)            verify the sender address; warn if the account is still in the SES sandbox
+  3. Your settings          GitHub user/repo, AWS region, how email is sent, passwords, hosting choice
+  4. Email                  Gmail: test the app password (and send yourself a test email);
+                            SES: verify the sender address, warn if the account is still in the sandbox
   5. Backend                write backend/samconfig.toml, `sam build`, `sam deploy`, read the API URL
   6. GitHub repository      commit, create the repo, set the API_URL variable, enable Pages, push
   7. Publish the UI         GitHub Actions workflow (default) or build locally and push a gh-pages branch
@@ -26,8 +27,11 @@ import json
 import os
 import re
 import shutil
+import smtplib
+import ssl
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -197,7 +201,7 @@ def step_aws_login():
 def step_settings():
     header(3, "Your settings", """
         A few answers decide where things go. Press Enter to accept the value in [brackets].
-        Everything except the password is remembered in deploy.local.json for next time.""")
+        Everything except the passwords is remembered in deploy.local.json for next time.""")
     ok, login = quiet(["gh", "api", "user", "--jq", ".login"])
     state["github_user"] = ask("GitHub username", state.get("github_user") or (login if ok else None),
                                lambda v: None if re.fullmatch(r"[A-Za-z0-9-]+", v or "") else "Letters, digits and dashes only.")
@@ -206,9 +210,24 @@ def step_settings():
     ok, region = quiet(["aws", "configure", "get", "region"])
     state["region"] = ask("AWS region", state.get("region") or (region if ok and region else "us-east-1"))
     state["stack"] = ask("CloudFormation stack name", state.get("stack") or "family-gift-exchange")
-    state["sender"] = ask("Email address the gift emails come FROM (must be yours: it gets verified)",
-                          state.get("sender"),
-                          lambda v: None if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v or "") else "That doesn't look like an email address.")
+    say()
+    say("  How should the emails be sent?")
+    say("    1. Gmail (recommended): free, no domain or AWS approval needed. Uses a Gmail account and an app password.")
+    say("       Tip: a separate account such as ourfamilysanta@gmail.com keeps it tidy. Up to ~500 emails a day.")
+    say("    2. Amazon SES: needs a verified sender and, to email anyone, AWS production access (domain recommended).")
+    choice = ask("Choose 1 or 2", "2" if state.get("email_mode") == "ses" else "1",
+                 lambda v: None if v in ("1", "2") else "Type 1 or 2.")
+    state["email_mode"] = "ses" if choice == "2" else "gmail"
+    is_email = lambda v: None if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v or "") else "That doesn't look like an email address."
+    if state["email_mode"] == "gmail":
+        state["sender"] = ask("Gmail address the gift emails come FROM", state.get("sender"),
+                              lambda v: is_email(v) or (None if v.lower().endswith(("@gmail.com", "@googlemail.com")) or
+                                                        yes(f"{v} isn't a gmail.com address. Is it a Google Workspace account?", False)
+                                                        else "Use a Gmail (or Google Workspace) address."))
+    else:
+        state["sender"] = ask("Email address the gift emails come FROM (must be yours: it gets verified)",
+                              state.get("sender"), is_email)
+    state["sender_name"] = ask("Name shown as the sender", state.get("sender_name") or "Family Gift Exchange")
     state["setup_route"] = ask("Secret name for the 'start a new exchange' page (part of its URL)",
                                state.get("setup_route") or "elf-workshop",
                                lambda v: None if re.fullmatch(r"[a-z0-9-]{3,40}", v or "") else "Use 3-40 lowercase letters, digits or dashes.")
@@ -223,7 +242,8 @@ def step_settings():
         say("  Note: Node.js (npm) isn't installed here. Install it from https://nodejs.org/ before step 7.")
 
     say()
-    if os.path.exists(SAMCONFIG) and "InitPassword=" in open(SAMCONFIG, encoding="utf-8").read() and \
+    saved = saved_secrets()
+    if saved.get("InitPassword") and \
             not yes("Change the setup password? (No keeps the one already in backend/samconfig.toml)", False):
         state["_keep_password"] = True
     else:
@@ -239,10 +259,71 @@ def step_settings():
                 continue
             state["_password"] = pw
             break
+    if state["email_mode"] == "gmail":
+        say()
+        if saved.get("SmtpPassword") and \
+                not yes("Change the Gmail app password? (No keeps the one already in backend/samconfig.toml)", False):
+            state["_smtp_password"] = saved["SmtpPassword"]
+        else:
+            say(f"  Gmail needs an APP PASSWORD for {state['sender']} (your normal password won't work):")
+            say("    1. Sign in to that Google account and turn on 2-Step Verification (myaccount.google.com/security).")
+            say("    2. Open https://myaccount.google.com/apppasswords, name it 'Gift exchange', and click Create.")
+            say("    3. Paste the 16 letters it shows below (spaces don't matter). It's stored only in backend/samconfig.toml.")
+            while True:
+                app_pw = getpass.getpass("  Gmail app password: ").replace(" ", "")
+                if re.fullmatch(r"[A-Za-z]{16}", app_pw):
+                    state["_smtp_password"] = app_pw
+                    break
+                say("  ! An app password is 16 letters (Google shows it as four groups of four).")
     save_state()
     say()
     say(f"  Your site will be:   {site_url()}")
     say(f"  Start new exchanges: {site_url()}#/{state['setup_route']}")
+
+
+def saved_secrets():
+    """Passwords already in backend/samconfig.toml (written by an earlier run), by parameter name."""
+    if not os.path.exists(SAMCONFIG):
+        return {}
+    text = open(SAMCONFIG, encoding="utf-8").read()
+    return {k: v for k, v in re.findall(r'"(InitPassword|SmtpPassword)=([^"]*)"', text) if v}
+
+
+def step_email():
+    if state.get("email_mode", "gmail") == "ses":
+        return step_ses()
+    header(4, "Email (Gmail)", f"""
+        Checks that the app password signs in to {state['sender']}, and can send you a test email.""")
+    app_pw = state.get("_smtp_password") or saved_secrets().get("SmtpPassword")
+    if not app_pw:
+        raise SystemExit("  No Gmail app password yet: run step 3 first (python deploy.py --from 3).")
+    while True:
+        try:
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20, context=ssl.create_default_context()) as smtp:
+                smtp.login(state["sender"], app_pw)
+                say(f"  OK  Signed in to Gmail as {state['sender']}.")
+                if not DRY_RUN and yes(f"Send a test email to {state['sender']}?"):
+                    smtp.sendmail(state["sender"], [state["sender"]],
+                                  f"From: {state.get('sender_name') or 'Family Gift Exchange'} <{state['sender']}>\r\n"
+                                  f"To: {state['sender']}\r\nSubject: Gift exchange test email\r\n\r\n"
+                                  "Ho ho ho! If you're reading this, the gift exchange can send email.\r\n")
+                    say("  Sent. Check that inbox (and its spam folder).")
+            return
+        except smtplib.SMTPAuthenticationError:
+            say("  !! Gmail refused the sign-in. Check that 2-Step Verification is on, the address is right,")
+            say("     and that you pasted the APP password (not your normal password).")
+        except (OSError, smtplib.SMTPException) as err:
+            say(f"  !! Couldn't reach Gmail's mail server from this computer: {err}")
+            say("     Many home networks, routers and antivirus programs block outgoing mail ports. That's fine:")
+            say("     the real emails are sent from AWS, not from here. Step 8 can send a test email from AWS instead.")
+            if DRY_RUN or yes("Skip this check and continue?"):
+                state["_gmail_unchecked"] = True
+                return
+            raise SystemExit("  Re-run when ready: python deploy.py --from 4")
+        if DRY_RUN or not yes("Enter a different app password and try again?"):
+            raise SystemExit("  Fix the Gmail settings, then re-run: python deploy.py --from 3")
+        app_pw = getpass.getpass("  Gmail app password: ").replace(" ", "")
+        state["_smtp_password"] = app_pw
 
 
 def step_ses():
@@ -276,11 +357,19 @@ def step_ses():
 
 
 def write_samconfig():
+    saved = saved_secrets()
     if state.get("_keep_password"):
-        existing = open(SAMCONFIG, encoding="utf-8").read()
-        state["_password"] = re.search(r'"InitPassword=([^"]*)"', existing).group(1)
+        state["_password"] = saved["InitPassword"]
     pw = state["_password"]
-    text = f"""# Written by deploy.py. Git-ignored: it contains your setup password.
+    mode = state.get("email_mode", "gmail")
+    smtp_pw = state.get("_smtp_password") or saved.get("SmtpPassword", "")
+    if mode == "gmail" and not smtp_pw:
+        raise SystemExit("  No Gmail app password yet: run step 3 first (python deploy.py --from 3).")
+    extra = f'  "SmtpPassword={smtp_pw}",\n' if mode == "gmail" else ""
+    name = re.sub(r"[\"'\\]", "", state.get("sender_name") or "")
+    if name and name != "Family Gift Exchange":  # the template's default; quoted because SAM splits on spaces
+        extra += f'  "SenderName=\\"{name}\\"",\n'
+    text = f"""# Written by deploy.py. Git-ignored: it contains your passwords.
 version = 0.1
 
 [default.deploy.parameters]
@@ -292,9 +381,9 @@ confirm_changeset = false
 parameter_overrides = [
   "InitPassword={pw}",
   "SenderEmail={state['sender']}",
-  "AppBaseUrl={site_url()}",
+{extra}  "AppBaseUrl={site_url()}",
   "AllowedOrigin={origin()}",
-  "EmailMode=ses",
+  "EmailMode={mode}",
 ]
 """
     say(f"  Writing {os.path.relpath(SAMCONFIG, ROOT)} (git-ignored)")
@@ -423,6 +512,8 @@ def step_check():
         say(f"  {'OK ' if good else '!! '} API {state['api_url']} -> HTTP {code}" + ("" if good else f": {body[:120]}"))
         if code == 403:
             say("      A 403 usually means the Lambda function URL isn't public: check the stack's resource policy.")
+    if state.get("api_url") and yes(f"Send a test email from AWS to {state['sender']}?"):
+        test_email_from_aws()
     for attempt in range(12):
         code, _ = http(site_url())
         if code == 200:
@@ -438,7 +529,31 @@ def step_check():
         + (" (or re-run step 7)." if state["hosting"] == "branch" else "."))
 
 
-STEPS = [step_tools, step_aws_login, step_settings, step_ses, step_backend, step_github, step_publish, step_check]
+def test_email_from_aws():
+    """Invokes the deployed function directly (needs your AWS credentials) to email the sender address."""
+    fn = run(["aws", "cloudformation", "describe-stack-resource", "--stack-name", state["stack"], "--region", state["region"],
+              "--logical-resource-id", "GiftFunction", "--query", "StackResourceDetail.PhysicalResourceId",
+              "--output", "text"], capture=True, show=False)
+    if DRY_RUN:
+        return
+    out_file = os.path.join(tempfile.gettempdir(), "gift-exchange-test-email.json")
+    run(["aws", "lambda", "invoke", "--function-name", fn, "--region", state["region"], "--cli-binary-format",
+         "raw-in-base64-out", "--payload", '{"op": "testEmail"}', out_file], capture=True, show=False)
+    try:
+        with open(out_file, encoding="utf-8") as f:
+            result = json.load(f)
+    finally:
+        if os.path.exists(out_file):
+            os.remove(out_file)
+    if result.get("sent"):
+        say(f"  OK  AWS sent a test email to {result['sent']}. Check that inbox (and its spam folder).")
+    else:
+        say(f"  !!  The test email failed: {result.get('error') or result}")
+        if "Authentication" in str(result):
+            say("      Gmail refused the app password: create a new one, then re-run: python deploy.py --from 3")
+
+
+STEPS = [step_tools, step_aws_login, step_settings, step_email, step_backend, step_github, step_publish, step_check]
 
 
 def main():

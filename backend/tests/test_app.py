@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from app import App  # noqa: E402
-from emails import QUIPS, LogMailer  # noqa: E402
+from emails import QUIPS, LogMailer, SmtpMailer  # noqa: E402
 from pairing import PairingError, generate_pairings  # noqa: E402
 from store import MemoryStore  # noqa: E402
 
@@ -263,6 +263,79 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(len(json.loads(gzip.decompress(base64.b64decode(res["body"])))["people"][0]["gifts"]), 30)
         self.assertEqual(app_module.handler({"op": "weeklyReminders"}, None), {"reminded": 0})
         self.assertEqual(app_module.handler({"op": "nightlyChecks"}, None), {"emailed": 0})
+        os.environ["SENDER_EMAIL"] = "santa@gmail.com"
+        try:
+            self.assertEqual(app_module.handler({"op": "testEmail"}, None), {"sent": "santa@gmail.com"})
+        finally:
+            del os.environ["SENDER_EMAIL"]
+        self.assertEqual(mail.sent[-1]["to"], ["santa@gmail.com"])
+
+
+class FakeSmtp:
+    """Stands in for smtplib.SMTP_SSL: records logins and messages; can drop the connection once."""
+
+    instances = []
+    drop_next = False
+
+    def __init__(self, host, port, timeout=None):
+        self.host, self.port, self.login_args, self.sent = host, port, None, []
+        FakeSmtp.instances.append(self)
+
+    def login(self, user, password):
+        self.login_args = (user, password)
+
+    def send_message(self, msg):
+        if FakeSmtp.drop_next:
+            FakeSmtp.drop_next = False
+            import smtplib
+            raise smtplib.SMTPServerDisconnected("gone")
+        self.sent.append(msg)
+
+    def quit(self):
+        pass
+
+
+class SmtpMailerTests(unittest.TestCase):
+    def setUp(self):
+        FakeSmtp.instances, FakeSmtp.drop_next = [], False
+
+    def test_gmail_message_and_connection_reuse(self):
+        m = SmtpMailer(sender="santa@gmail.com", password="abcd efgh ijkl mnop", name="North Pole", smtp=FakeSmtp)
+        m.send(["ivy@example.com"], "Hello", "<p>Hi <b>Ivy</b></p>", "Hi Ivy",
+               cc=["holly@example.com", "IVY@example.com"])
+        m.send(["jack@example.com"], "Hello again", "<p>Hi</p>", "Hi")
+        self.assertEqual(len(FakeSmtp.instances), 1)  # one sign-in for the whole batch
+        conn = FakeSmtp.instances[0]
+        self.assertEqual((conn.host, conn.port), ("smtp.gmail.com", 465))
+        self.assertEqual(conn.login_args, ("santa@gmail.com", "abcdefghijklmnop"))  # spaces dropped
+        msg = conn.sent[0]
+        self.assertEqual(msg["From"], "North Pole <santa@gmail.com>")
+        self.assertEqual(msg["To"], "ivy@example.com")
+        self.assertEqual(msg["Cc"], "holly@example.com")  # the recipient isn't CC'd to themselves
+        self.assertEqual(msg["Subject"], "Hello")
+        self.assertEqual(msg.get_body(("plain",)).get_content().strip(), "Hi Ivy")
+        self.assertIn("<b>Ivy</b>", msg.get_body(("html",)).get_content())
+        self.assertIsNone(conn.sent[1]["Cc"])
+
+    def test_reconnects_once_when_connection_went_stale(self):
+        m = SmtpMailer(sender="santa@gmail.com", password="x" * 16, smtp=FakeSmtp)
+        m.send(["a@example.com"], "One", "<p>1</p>", "1")
+        FakeSmtp.drop_next = True
+        m.send(["b@example.com"], "Two", "<p>2</p>", "2")
+        self.assertEqual(len(FakeSmtp.instances), 2)
+        self.assertEqual(FakeSmtp.instances[1].sent[0]["Subject"], "Two")
+
+    def test_email_mode_selects_mailer(self):
+        import emails
+        old = dict(os.environ)
+        try:
+            os.environ.update(EMAIL_MODE="gmail", SENDER_EMAIL="santa@gmail.com", SMTP_PASSWORD="p" * 16)
+            self.assertIsInstance(emails.make_mailer(), SmtpMailer)
+            os.environ["EMAIL_MODE"] = "log"
+            self.assertIsInstance(emails.make_mailer(), LogMailer)
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
 
 
 if __name__ == "__main__":

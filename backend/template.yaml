@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Family gift exchange: Lambda (Function URL) + DynamoDB + SES + a weekly EventBridge reminder.
+  Family gift exchange: Lambda (Function URL) + DynamoDB + email (Gmail or SES) + weekly/nightly schedules.
   Built for the always-free tier: no API Gateway (its free tier ends after 12 months), provisioned
   DynamoDB capacity inside the always-free 25 RCU / 25 WCU, a 128 MB ARM Lambda, and short log retention.
   Schedules: weekly gift-idea reminders and a nightly check for clashing "buying for" claims.
@@ -14,7 +14,7 @@ Parameters:
     Description: Password that lets someone create a new, empty exchange. Grants no other access.
   SenderEmail:
     Type: String
-    Description: SES-verified address the emails are sent from, e.g. santa@yourdomain.com
+    Description: Address the emails are sent from. With EmailMode=gmail, the Gmail address (e.g. ourfamilysanta@gmail.com); with ses, an SES-verified address.
   AppBaseUrl:
     Type: String
     Description: Public URL of the web UI, e.g. https://yourname.github.io/family-gift-exchange/
@@ -24,9 +24,18 @@ Parameters:
     Description: Origin allowed to call the API (CORS), e.g. https://yourname.github.io
   EmailMode:
     Type: String
-    Default: ses
-    AllowedValues: [ses, log]
-    Description: "'log' writes emails to CloudWatch Logs instead of sending them (testing)."
+    Default: gmail
+    AllowedValues: [gmail, ses, log]
+    Description: "'gmail' sends through Gmail with an app password (free, no domain needed); 'ses' uses Amazon SES; 'log' writes emails to CloudWatch Logs instead of sending them (testing)."
+  SmtpPassword:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: For EmailMode=gmail, the 16-letter Google app password of the SenderEmail account (myaccount.google.com/apppasswords).
+  SenderName:
+    Type: String
+    Default: Family Gift Exchange
+    Description: Display name on the emails (gmail mode).
   ReminderSchedule:
     Type: String
     Default: cron(0 16 ? * SAT *)
@@ -75,6 +84,8 @@ Resources:
           SENDER_EMAIL: !Ref SenderEmail
           APP_BASE_URL: !Ref AppBaseUrl
           EMAIL_MODE: !Ref EmailMode
+          SMTP_PASSWORD: !Ref SmtpPassword
+          SENDER_NAME: !Ref SenderName
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref GiftTable
