@@ -25,6 +25,7 @@ import logging
 import os
 import socket
 import sys
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -150,11 +151,12 @@ def main():
         for label, path in links:
             print(f"  {label:55} {ui}{path}")
         logging.getLogger().setLevel(logging.INFO)
-        print("\nRunning the nightly checks once (the organizer emails below are printed, not sent):", flush=True)
+        print("\nRunning the daily 7 am job once: list-change summaries and double-claim alerts"
+              " (printed, not sent):", flush=True)
+        time.sleep(1.1)  # the job only picks up changes saved before the current second
         app.nightly_checks()
     if args.nightly_every > 0:
         import threading
-        import time
 
         def nightly_loop():
             while True:

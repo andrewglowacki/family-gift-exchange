@@ -211,10 +211,8 @@ def admin_email(person, exchange, url, created=False):
     return f"🎅 {name}: your organizer link", _wrap(f"{name}: Organizer", inner), text
 
 
-def gifts_updated_email(person, exchange, url=None):
-    """Full revised list of `person`. `url` (the recipient's own page) is added for members who follow them."""
-    name = exchange["name"]
-    gifts = person.get("gifts") or []
+def _gift_table(gifts):
+    """(html, text) of a whole wish list."""
     if gifts:
         td = '<td style="padding:6px;border-bottom:1px solid #eee">'
 
@@ -240,6 +238,13 @@ def gifts_updated_email(person, exchange, url=None):
         )
     else:
         table, text_rows = "<p><i>The list is now empty.</i></p>", "(list is now empty)\n"
+    return table, text_rows
+
+
+def gifts_updated_email(person, exchange, url=None):
+    """Full revised list of `person`. `url` (the recipient's own page) is added for members who follow them."""
+    name = exchange["name"]
+    table, text_rows = _gift_table(person.get("gifts") or [])
     who = person["name"]
     inner = f"<p><b>{e(who)}</b> updated their gift list. Here is the full revised list:</p>{table}"
     text = f"{who} updated their gift list. Full revised list:\n\n{text_rows}"
@@ -250,6 +255,23 @@ def gifts_updated_email(person, exchange, url=None):
         )
         text += f"\nYou're getting this because you said you're buying for {person['name']}.\nYour page: {url}\n"
     return f"🎁 {name}: {person['name']} updated their list", _wrap(f"{name}: list update", inner), text
+
+
+def changes_digest_email(exchange, changed, admin_url):
+    """Daily summary for an organizer: the full current list of everyone whose list changed since the last one."""
+    name = exchange["name"]
+    names = ", ".join(p["name"] for p in changed[:4]) + (f" and {len(changed) - 4} more" if len(changed) > 4 else "")
+    inner = (f"<p>{len(changed)} {'person' if len(changed) == 1 else 'people'} changed their wish list since the "
+             f"last summary. Here is each full, current list (a handy backup, too):</p>")
+    text = f"{len(changed)} {'person' if len(changed) == 1 else 'people'} changed their wish list since the last summary.\n"
+    for p in changed:
+        table, text_rows = _gift_table(p.get("gifts") or [])
+        inner += f'<h3 style="color:{RED};margin:18px 0 6px">🎁 {e(p["name"])}</h3>{table}'
+        text += f"\n=== {p['name']} ===\n{text_rows}"
+    inner += (f'<p style="font-size:13px;color:#666">You get this daily summary because you turned on list-change '
+              f"emails. You can turn them off on the organizer page.</p>{_button(admin_url, 'Open the organizer page')}")
+    text += f"\nYou get this daily summary because you turned on list-change emails.\nOrganizer page: {admin_url}\n"
+    return f"🎁 {name}: wish-list changes ({names})", _wrap(f"{name}: daily list changes", inner), text
 
 
 # ---------------------------------------------------------------- reminders

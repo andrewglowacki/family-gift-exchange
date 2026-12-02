@@ -64,7 +64,7 @@ async function toggleBuyingFor(id) {
     const name = byId.value[id].name;
     if (!ids.length) toast(`You're no longer marked as buying for ${name}`);
     else if (previous && byId.value[previous]) toast(`Switched: you're now buying for ${name} instead of ${byId.value[previous].name} 📬`);
-    else toast(`We'll email you when ${name} updates their list 📬`);
+    else toast(`If ${name} changes their list, we'll email it to you the next morning 📬`);
   } catch (e) {
     toast(e.message, "danger");
   } finally {
@@ -151,7 +151,7 @@ async function toggleBuyingFor(id) {
       <div v-if="tab === 'all'">
         <p class="text-muted text-center">
           Everyone's wish lists. Nobody can see who's buying for whom.
-          <span v-if="!paired && me.participating"><br />Buying for someone? Check them below and we'll email you when their list changes. You can pick one person.</span>
+          <span v-if="!paired && me.participating"><br />Buying for someone? Check them below and, whenever their list changes, we'll email it to you the next morning. You can pick one person.</span>
         </p>
         <EveryoneList :people="sortedPeople" :me-id="me.id" :can-choose="!paired && me.participating"
           :chosen="me.buyingFor || []" :busy="choosing" @toggle="toggleBuyingFor" />

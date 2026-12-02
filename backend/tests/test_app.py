@@ -122,7 +122,7 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(page["giveTo"])
         self.assertEqual(page["me"]["buyingFor"], [])
         self.assertEqual(self.call("draw", self.admin)[0], 400)
-        # Bob chooses Cat (only one person allowed) and is emailed when Cat changes her list
+        # Bob chooses Cat (only one person allowed) and gets her list the morning after she changes it
         self.assertEqual(self.call("buyingFor", bob["pk"], ids=[cat["id"], bob["id"]])[0], 400)
         self.assertEqual(self.call("buyingFor", bob["pk"], ids=[bob["id"]], ok=200)["buyingFor"], [])  # not himself
         res = self.call("buyingFor", bob["pk"], ids=[cat["id"]], ok=200)
@@ -132,8 +132,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(people["Bob"]["buyingFor"], [cat["id"]])
         self.assertEqual(people["Cat"]["buyingFor"], [])
         self.mail.sent.clear()
-        self.call("gifts", cat["pk"], gifts=[{"text": "Book"}], ok=200)
+        with Clock() as clock:
+            self.app.nightly_checks()
+            clock.tick()
+            self.call("gifts", cat["pk"], gifts=[{"text": "Book"}], ok=200)
+            self.assertEqual(self.mail.sent, [])  # nothing sent at save time
+            clock.tick()
+            self.assertEqual(self.app.nightly_checks(), 1)
         self.assertEqual([m["to"] for m in self.mail.sent], [["bob@x.com"]])
+        self.assertIn("Book", self.mail.sent[0]["text"])
         self.assertIn(bob["pk"], self.mail.sent[0]["text"])
         # switching to paired mode hides and disables it
         self.call("settings", self.admin, mode="paired", ok=200)
@@ -199,17 +206,36 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.call("remove", self.admin, id=me)[0], 400)
         self.assertEqual(self.call("people", self.admin, people=[{"id": me, "isAdmin": False}])[0], 400)
 
-    def test_gift_change_notifies_opted_in_admins(self):
+    def test_daily_digest_for_opted_in_organizers(self):
         me = self.admin_state()["meId"]
         self.call("people", self.admin, people=[{"id": me, "notifyOnChanges": True}], ok=200)
-        bob = self.add("Bob", "Jones")
-        self.mail.sent.clear()
-        self.call("gifts", bob["pk"], gifts=[{"text": "Lego", "notes": "Star set"}], ok=200)
-        self.assertEqual(len(self.mail.sent), 1)
-        self.assertEqual(self.mail.sent[0]["to"], ["ann@x.com"])
-        self.assertIn("Lego", self.mail.sent[0]["text"])
-        self.call("gifts", bob["pk"], gifts=[{"text": "Lego", "notes": "Star set"}], ok=200)
-        self.assertEqual(len(self.mail.sent), 1)  # unchanged list: no email
+        bob, cat, dan = self.add("Bob", "Jones"), self.add("Cat", "Lee"), self.add("Dan", "Kim")
+        self.call("people", self.admin, people=[{"id": dan["id"], "isAdmin": True}], ok=200)  # organizer, not opted in
+        with Clock() as clock:
+            self.app.nightly_checks()  # first run: nothing has changed yet
+            self.mail.sent.clear()
+            clock.tick()
+            self.call("gifts", bob["pk"], gifts=[{"text": "Lego", "notes": "Star set"}], ok=200)
+            self.call("gifts", bob["pk"], gifts=[{"text": "Lego", "notes": "Star set"}, {"text": "Kite"}], ok=200)
+            self.call("gifts", cat["pk"], gifts=[{"text": "Scarf"}], ok=200)
+            self.call("gifts", self.call("load", self.admin, ok=200)["people"][0]["pk"], gifts=[{"text": "Mine"}], ok=200)
+            self.assertEqual(self.mail.sent, [])  # saving never emails straight away
+            clock.tick()
+            self.assertEqual(self.app.nightly_checks(), 1)  # ONE email, to the opted-in organizer only
+            msg = self.mail.sent[0]
+            self.assertEqual(msg["to"], ["ann@x.com"])
+            for text in ("=== Bob ===", "Kite", "=== Cat ===", "Scarf"):
+                self.assertIn(text, msg["text"])
+            self.assertNotIn("Mine", msg["text"])  # not her own changes
+            clock.tick()
+            self.call("gifts", cat["pk"], gifts=[{"text": "Scarf"}], ok=200)  # same list: not a change
+            self.assertEqual(self.app.nightly_checks(), 0)
+            clock.tick()
+            self.call("gifts", cat["pk"], gifts=[{"text": "Hat"}], ok=200)
+            clock.tick()
+            self.assertEqual(self.app.nightly_checks(), 1)
+            self.assertIn("Hat", self.mail.sent[-1]["text"])
+            self.assertNotIn("Bob", self.mail.sent[-1]["text"])  # only changes since the last summary
 
     def test_pins_and_redraw(self):
         bob, cat = self.add("Bob", "Jones"), self.add("Cat", "Lee")
@@ -292,6 +318,22 @@ class HandlerTests(unittest.TestCase):
         finally:
             del os.environ["SENDER_EMAIL"]
         self.assertEqual(mail.sent[-1]["to"], ["santa@gmail.com"])
+
+
+class Clock:
+    """Freezes app.now(), one day further on at each tick(), so nightly runs and saves happen in a known order."""
+
+    def __enter__(self):
+        import app as app_module
+        self.module, self.real, self.day = app_module, app_module.now, 1
+        app_module.now = lambda: f"2030-12-{self.day:02d}T07:00:00+00:00"
+        return self
+
+    def tick(self):
+        self.day += 1
+
+    def __exit__(self, *exc):
+        self.module.now = self.real
 
 
 class FakeSmtp:

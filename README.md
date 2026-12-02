@@ -26,19 +26,22 @@ from anywhere. Change its route with the `SETUP_ROUTE` repository variable if yo
   and that person's list. Nobody draws themselves or their own family; organizer pins override this.
 * **Wish lists only** (no drawing): there's no "Who I'm buying for" section unless the member chooses
   someone. On *Everyone's lists* they can check "I'm buying for …" on **one** person's card (checking
-  someone else switches). That person then appears under "Who I'm buying for", and the member gets an
-  email with the full revised list whenever they change it. Organizers see everyone's picks on the
-  **Who's buying for whom** tab, and a **nightly check** emails the organizers if two or more people
-  have picked the same person (only when that's new or has changed, so it isn't repeated every night).
+  someone else switches). That person then appears under "Who I'm buying for", and whenever they change
+  their list the member gets the full revised list by email **the next morning at 7**. Organizers see
+  everyone's picks on the **Who's buying for whom** tab, and the same 7 am run emails the organizers if
+  two or more people have picked the same person (only when that's new or has changed, so it isn't
+  repeated every day).
 
 ### Emails
 * **Invitations** go to each member with organizers CC'd, and include the organizers' optional message.
 * **Organizer links** are emailed separately when someone is made an organizer.
-* **List-change emails** (optional, per organizer) contain the person's full revised list, which
-  doubles as a backup.
+* **Daily list-change summaries** (optional, per organizer): one email at 7 am with the full current
+  list of everyone who changed theirs since the previous summary, which doubles as a backup. Nothing
+  is sent on days without changes, and saving a list never emails anyone straight away.
 * **Weekly reminders** (optional, per exchange) go to members with fewer than 3 ideas, each with a
   random Christmas joke ("Rudolph's nose is dimming with every empty slot on your wish list…").
-  They run on Saturdays at 16:00 UTC. Organizers can also *Send reminders now*.
+  They run on Saturdays at 11 am. Organizers can also *Send reminders now*.
+* Scheduled emails use the `ScheduleTimezone` setting (default `America/New_York`; `deploy.py` asks).
 
 ### Importing people
 **People → Import list** takes one person per line, a name followed by an email:
@@ -114,7 +117,8 @@ python deploy.py            # Windows; `python3 deploy.py` elsewhere. Add --dry-
 ```
 It checks your tools and AWS sign-in, tests your Gmail app password (or verifies an SES sender), deploys the backend, creates the GitHub
 repository, builds the page and publishes it to the `gh-pages` branch, turns on GitHub Pages and checks it all works.
-It asks before each command and is safe to re-run (`--from N` resumes at step N). The manual steps it automates:
+It asks before each command and is safe to re-run (`--from N` resumes at step N). After the first
+deployment, `python deploy.py --backend` redeploys backend changes and `python deploy.py --gui` republishes the web page. The manual steps it automates:
 
 ### 1. Email (Gmail)
 1. Pick the Gmail account the emails come from. A separate one, like `ourfamilysanta@gmail.com`, keeps it tidy.
@@ -150,7 +154,7 @@ npx gh-pages -d dist
 ```
 Then **Settings → Pages → Source: Deploy from a branch → `gh-pages` / root** (only needed once).
 The site is `https://<you>.github.io/<repo>/`, which should be the same URL as `AppBaseUrl`.
-Repeat the build and `npx gh-pages` steps whenever the web page changes (or run `python deploy.py --from 7`).
+Repeat the build and `npx gh-pages` steps whenever the web page changes (or run `python deploy.py --gui`).
 
 ### 4. Start an exchange
 Open `https://<you>.github.io/<repo>/#/elf-workshop`, enter the setup password, and you'll get your organizer link.
@@ -163,7 +167,7 @@ Open `https://<you>.github.io/<repo>/#/elf-workshop`, enter the setup password, 
   creates new empty exchanges, and wrong guesses are slowed down. Function URLs have no built-in
   throttling, so choose a long password.
 * DynamoDB point-in-time recovery is off to stay free. The table is retained if the stack is deleted,
-  and list-change emails act as a backup.
+  and the daily list-change summaries act as a backup.
 
 ## Fun stuff
 * A **North Pole News** ticker with 30 silly headlines, shuffled on every visit (hover to pause).

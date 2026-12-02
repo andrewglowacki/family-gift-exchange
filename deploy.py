@@ -4,6 +4,8 @@
     python deploy.py              # Windows (or `python3 deploy.py` on macOS/Linux/WSL)
     python deploy.py --dry-run    # show every command it would run, without running anything
     python deploy.py --from 5     # jump to a step (e.g. after fixing something)
+    python deploy.py --backend    # after backend changes: same as --from 5 (backend, push, republish page, check)
+    python deploy.py --gui        # after web page changes: same as --from 7 (republish page, check)
     python deploy.py --test-email # only send a test email from the deployed backend (AWS) to the sender address
 
 It explains each step, asks before running anything, and is safe to re-run: finished steps are detected
@@ -228,6 +230,11 @@ def step_settings():
         state["sender"] = ask("Email address the gift emails come FROM (must be yours: it gets verified)",
                               state.get("sender"), is_email)
     state["sender_name"] = ask("Name shown as the sender", state.get("sender_name") or "Family Gift Exchange")
+    say("  Daily summaries go out at 7 am and weekly reminders on Saturday at 11 am, in your timezone.")
+    state["timezone"] = ask("Your timezone (e.g. America/New_York, America/Chicago, America/Denver, America/Los_Angeles)",
+                            state.get("timezone") or "America/New_York",
+                            lambda v: None if re.fullmatch(r"UTC|[A-Z][A-Za-z_]+(/[A-Za-z_+-]+){1,2}", v or "")
+                            else "Use a name like America/New_York or Europe/London.")
     state["setup_route"] = ask("Secret name for the 'start a new exchange' page (part of its URL)",
                                state.get("setup_route") or "elf-workshop",
                                lambda v: None if re.fullmatch(r"[a-z0-9-]{3,40}", v or "") else "Use 3-40 lowercase letters, digits or dashes.")
@@ -370,6 +377,7 @@ parameter_overrides = [
 {extra}  "AppBaseUrl={site_url()}",
   "AllowedOrigin={origin()}",
   "EmailMode={mode}",
+  "ScheduleTimezone={state.get('timezone') or 'America/New_York'}",
 ]
 """
     say(f"  Writing {os.path.relpath(SAMCONFIG, ROOT)} (git-ignored)")
@@ -441,10 +449,10 @@ def step_publish():
     full = f"{state['github_user']}/{state['repo']}"
     header(7, "Publish the web page (gh-pages branch)", """
         Builds the page here with your API URL baked in, and pushes the result to the gh-pages branch.
-        No GitHub Actions workflow of yours runs. Re-run this step (python deploy.py --from 7) whenever
+        No GitHub Actions workflow of yours runs. Re-run this step (python deploy.py --gui) whenever
         the web page changes.""")
     if not state.get("api_url"):
-        raise SystemExit("  No API URL yet: deploy the backend first (python deploy.py --from 5).")
+        raise SystemExit("  No API URL yet: deploy the backend first (python deploy.py --backend).")
     env = {"VITE_API_URL": state["api_url"], "VITE_SETUP_ROUTE": state["setup_route"]}
     run(["npm", "ci"], cwd=FRONTEND)
     run(["npm", "run", "build"], cwd=FRONTEND, env=env)
@@ -498,7 +506,7 @@ def step_check():
     say("    2. Enter your setup password to create the exchange, and bookmark the organizer link it gives you.")
     say("    3. Add people (or use Import list), then send the invitations.")
     say("  To check email works, run `python deploy.py --test-email` (it emails the sender address from AWS).")
-    say("  Re-run `python deploy.py --from 5` after backend changes, or `--from 7` after web page changes.")
+    say("  After changes, run `python deploy.py --backend` (backend) or `python deploy.py --gui` (web page only).")
 
 
 def test_email_from_aws():
@@ -532,7 +540,12 @@ def main():
     global DRY_RUN
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
-    parser.add_argument("--from", dest="start", type=int, default=1, metavar="STEP", help="start at this step (1-8)")
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument("--from", dest="start", type=int, default=1, metavar="STEP", help="start at this step (1-8)")
+    start.add_argument("--backend", dest="start", action="store_const", const=5,
+                       help="after backend changes: redeploy it and everything after (same as --from 5)")
+    start.add_argument("--gui", dest="start", action="store_const", const=7,
+                       help="after web page changes: rebuild and republish it (same as --from 7)")
     parser.add_argument("--test-email", action="store_true",
                         help="just send a test email from the deployed backend to the sender address, then stop")
     args = parser.parse_args()

@@ -17,9 +17,10 @@ parameter_overrides = [
   "AppBaseUrl=https://YOUR_GITHUB_USER.github.io/family-gift-exchange/",
   "AllowedOrigin=https://YOUR_GITHUB_USER.github.io",
   "EmailMode=gmail",          # or "ses" (Amazon SES), or "log" (CloudWatch Logs only, for testing)
+  "ScheduleTimezone=America/New_York",       # the schedules below run in this timezone
   # Optional:
-  # "ReminderSchedule=cron(0 16 ? * SAT *)",  # weekly reminders, UTC
-  # "NightlySchedule=cron(0 7 * * ? *)",       # nightly check for two people buying for the same person, UTC
+  # "ReminderSchedule=cron(0 11 ? * SAT *)",  # weekly reminders: Saturday 11:00
+  # "NightlySchedule=cron(0 7 * * ? *)",       # daily 07:00: wish-list change summaries and double-claim alerts
   # "SenderName=\"The North Pole\"",          # display name on the emails (keep the \" quotes)
   # "CapacityUnits=5",                         # DynamoDB RCU/WCU; always free up to 25 each per account
 ]

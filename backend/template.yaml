@@ -36,14 +36,18 @@ Parameters:
     Type: String
     Default: Family Gift Exchange
     Description: Display name on the emails (gmail mode).
+  ScheduleTimezone:
+    Type: String
+    Default: America/New_York
+    Description: Timezone (IANA name, e.g. America/Chicago, Europe/London) for the two schedules below.
   ReminderSchedule:
     Type: String
-    Default: cron(0 16 ? * SAT *)
-    Description: When weekly reminders go out (UTC). Default Saturday 16:00 UTC. Only exchanges with reminders on are emailed.
+    Default: cron(0 11 ? * SAT *)
+    Description: When weekly reminders go out (in ScheduleTimezone). Default Saturday 11:00. Only exchanges with reminders on are emailed.
   NightlySchedule:
     Type: String
     Default: cron(0 7 * * ? *)
-    Description: When the nightly checks run (UTC). Default 07:00 UTC (overnight in the Americas).
+    Description: When the daily run goes out (in ScheduleTimezone). Default 07:00. Sends the wish-list change summaries and double-claim alerts.
   CapacityUnits:
     Type: Number
     Default: 5
@@ -106,11 +110,13 @@ Resources:
           Type: ScheduleV2
           Properties:
             ScheduleExpression: !Ref ReminderSchedule
+            ScheduleExpressionTimezone: !Ref ScheduleTimezone
             Input: '{"op": "weeklyReminders"}'
         NightlyChecks:
           Type: ScheduleV2
           Properties:
             ScheduleExpression: !Ref NightlySchedule
+            ScheduleExpressionTimezone: !Ref ScheduleTimezone
             Input: '{"op": "nightlyChecks"}'
 
   GiftFunctionLogs:

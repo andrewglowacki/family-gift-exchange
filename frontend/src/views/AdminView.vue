@@ -213,7 +213,7 @@ async function doLink(send) {
 
 function toggleNotify(p) {
   call("people", { people: [{ id: p.id, notifyOnChanges: !p.notifyOnChanges }] }, (r) => mergePeople(r.people),
-    !p.notifyOnChanges ? "They'll get an email whenever someone changes their list" : "List-change emails turned off");
+    !p.notifyOnChanges ? "They'll get a morning summary of any wish-list changes" : "List-change summaries turned off");
 }
 
 // ---------------------------------------------------------------- pairings, launch, reminders, settings
@@ -319,7 +319,7 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
                 {{ p.name }}
                 <span v-if="p.isAdmin" class="badge badge-admin ms-1"><i class="bi bi-star-fill"></i> organizer</span>
                 <span v-if="!p.participating" class="badge bg-secondary ms-1">not participating</span>
-                <span v-if="p.isAdmin && p.notifyOnChanges" class="badge bg-info text-dark ms-1" title="Gets list-change emails"><i class="bi bi-bell"></i></span>
+                <span v-if="p.isAdmin && p.notifyOnChanges" class="badge bg-info text-dark ms-1" title="Gets a morning summary of wish-list changes"><i class="bi bi-bell"></i></span>
               </div>
               <div class="small text-muted">
                 {{ p.email }}
@@ -349,7 +349,7 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
                   <li><button class="dropdown-item" @click="link(p, 'admin', 'send')"><i class="bi bi-envelope-paper"></i> Email organizer link…</button></li>
                   <li v-if="p.ak"><button class="dropdown-item" @click="copy(adminUrl(p.ak), 'Organizer link')"><i class="bi bi-clipboard"></i> Copy organizer link</button></li>
                   <li><button class="dropdown-item" @click="link(p, 'admin', 'new')"><i class="bi bi-arrow-repeat"></i> Make new organizer link…</button></li>
-                  <li><button class="dropdown-item" @click="toggleNotify(p)"><i class="bi bi-bell"></i> {{ p.notifyOnChanges ? "Stop" : "Start" }} list-change emails</button></li>
+                  <li><button class="dropdown-item" @click="toggleNotify(p)"><i class="bi bi-bell"></i> {{ p.notifyOnChanges ? "Stop" : "Start" }} daily list-change summary</button></li>
                   <li v-if="p.id !== meId"><button class="dropdown-item text-danger" @click="demote(p)"><i class="bi bi-star"></i> Remove organizer access</button></li>
                 </template>
                 <template v-if="p.id !== meId">
@@ -405,8 +405,8 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
         <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
           <p class="small text-muted mb-0 me-auto">
             Names aren't drawn in this exchange. Each member can check <i>"I'm buying for…"</i> on one person's wish list,
-            and gets an email when that person changes their list. Only organizers can see this page. If two people
-            pick the same person, organizers are emailed about it overnight.
+            and the next morning gets that person's list by email whenever it changes. Only organizers can see this page.
+            If two people pick the same person, organizers are emailed about it at 7 am.
           </p>
           <div class="form-check form-switch">
             <input v-model="reveal" class="form-check-input" type="checkbox" id="reveal2" />
@@ -576,7 +576,7 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
           </div>
           <div v-if="editing.isAdmin" class="form-check ms-4">
             <input v-model="editing.notifyOnChanges" class="form-check-input" type="checkbox" id="fn" />
-            <label class="form-check-label" for="fn">Email them whenever someone changes their wish list</label>
+            <label class="form-check-label" for="fn">Email them a daily summary (7 am) of wish-list changes</label>
           </div>
           <div v-if="paired && editing.participating" class="mt-3">
             <label class="form-label">Always gives to (optional)</label>

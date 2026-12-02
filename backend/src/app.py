@@ -11,7 +11,7 @@ A key is either a member key (their gift page) or an organizer key (the organize
   member     load       -> {ex, me, people, giveTo}
              gifts      {gifts: [{id?, text, link, notes}]}  -> {gifts, giftsUpdatedAt}
              buyingFor  {ids: [personId] or []}  (no-pairing mode: the ONE person I'm buying for;
-                        I get emails when their list changes)
+                        the next morning's run emails me their list if it changed)
   organizer  load       -> {ex, meId, people}
              settings   {name?, mode?, message?, budget?, eventDate?, reminders?} -> {ex}
              people     {people: [{id?, name, email, family?, ...}]}  add (no id) or edit (id), also bulk import
@@ -24,7 +24,9 @@ A key is either a member key (their gift page) or an organizer key (the organize
 
 Scheduled (EventBridge) invocations of the same Lambda:
   {"op": "weeklyReminders"}  remind members with fewer than MIN_IDEAS ideas (exchanges with reminders on)
-  {"op": "nightlyChecks"}    no-pairing exchanges: email organizers when 2+ members claim the same person
+  {"op": "nightlyChecks"}    (07:00 local by default) one email per opted-in organizer with every list that changed
+                             since the last run; no-pairing mode: one email per member whose chosen person's list
+                             changed, and organizers are told when 2+ members claim the same person
 """
 
 import base64
@@ -40,7 +42,8 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from emails import QUIPS, admin_email, claims_conflict_email, gifts_updated_email, invite_email, reminder_email
+from emails import (QUIPS, admin_email, changes_digest_email, claims_conflict_email, gifts_updated_email,
+                    invite_email, reminder_email)
 from pairing import PairingError, generate_pairings
 
 log = logging.getLogger()
@@ -317,28 +320,9 @@ class App:
 
         if strip(gifts) != strip(me.get("gifts") or []):
             me["gifts"] = gifts
-            me["giftsUpdatedAt"] = now()
+            me["giftsUpdatedAt"] = now()  # emailed in the next nightly digest, not now
             self.store.put_person(me)
-            self._notify_followers(ex, me)
         return {"gifts": me.get("gifts") or [], "giftsUpdatedAt": me.get("giftsUpdatedAt")}
-
-    def _notify_followers(self, ex, person):
-        """Email the revised list to opted-in organizers and (no-pairing mode) members buying for this person."""
-        people = self.store.list_people(ex["id"])
-        follow = ex.get("mode") != "paired"
-        sent = set()
-        for p in people:
-            if p["id"] == person["id"] or p["email"].lower() in sent:
-                continue
-            is_follower = follow and _participating(p) and person["id"] in (p.get("buyingFor") or [])
-            is_admin = p.get("isAdmin") and p.get("notifyOnChanges")
-            if not (is_follower or is_admin):
-                continue
-            try:
-                self._send(p["email"], gifts_updated_email(person, ex, self.member_url(p) if is_follower else None))
-                sent.add(p["email"].lower())
-            except Exception:  # noqa: BLE001
-                log.exception("Could not send list-update email to %s", p["id"])
 
     def set_buying_for(self, ctx, body):
         ex, me = ctx["ex"], ctx["me"]
@@ -652,11 +636,53 @@ class App:
         self.store.put_exchange(ex)
         return sent
 
+    def send_digests(self, ex, cutoff=None):
+        """Once a day: every list changed since the last run goes out in ONE email per opted-in organizer, and
+        (no-pairing mode) each member buying for someone whose list changed gets that person's list.
+        Changes are those saved at or after the previous cutoff and before this one. Returns emails sent."""
+        cutoff = cutoff or now()
+        since = ex.get("digestAt") or ""
+        people = self.store.list_people(ex["id"])
+        changed = [p for p in people if since <= (p.get("giftsUpdatedAt") or "") < cutoff and p.get("giftsUpdatedAt")]
+        sent = 0
+        if changed:
+            changed.sort(key=lambda p: p["name"].lower())
+            by_id = {p["id"]: p for p in changed}
+            done = set()
+            for admin in (p for p in people if p.get("isAdmin") and p.get("notifyOnChanges") and p.get("adminKey")):
+                theirs = [p for p in changed if p["id"] != admin["id"]]
+                if not theirs or admin["email"].lower() in done:
+                    continue
+                try:
+                    self._send(admin["email"], changes_digest_email(ex, theirs, self.admin_url(admin)))
+                    done.add(admin["email"].lower())
+                    sent += 1
+                except Exception:  # noqa: BLE001
+                    log.exception("digest email failed for %s", admin["id"])
+            if ex.get("mode") != "paired":
+                for p in people:
+                    picks = p.get("buyingFor") or []
+                    target = by_id.get(picks[0]) if picks else None
+                    if not target or not _participating(p) or target["id"] == p["id"]:
+                        continue
+                    try:
+                        self._send(p["email"], gifts_updated_email(target, ex, self.member_url(p)))
+                        sent += 1
+                    except Exception:  # noqa: BLE001
+                        log.exception("list-update email failed for %s", p["id"])
+        ex = self.store.get_exchange(ex["id"]) or ex  # check_claims may have saved it meanwhile
+        ex["digestAt"] = cutoff
+        self.store.put_exchange(ex)
+        return sent
+
     def nightly_checks(self):
         sent = 0
+        cutoff = now()
         for ex_id in self.store.get_ids("EXCHANGES"):
             ex = self.store.get_exchange(ex_id)
             if ex:
+                sent += self.send_digests(ex, cutoff)
+                ex = self.store.get_exchange(ex_id) or ex
                 sent += self.check_claims(ex)
         log.info("nightly checks: %d emails", sent)
         return sent
