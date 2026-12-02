@@ -524,7 +524,7 @@ class App:
         if action == "new":
             self._issue_key(person, "admin" if kind == "admin" else "participant")
             self.store.put_person(person)
-        if action == "send" or _bool(body, "send", True):
+        if action == "send" or _bool(body, "send"):  # a new link is only emailed when asked to
             if kind == "admin":
                 self._send_admin_link(person, ex)
             else:

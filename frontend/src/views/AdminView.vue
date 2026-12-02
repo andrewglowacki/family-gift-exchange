@@ -55,6 +55,7 @@ async function call(op, args, onOk, okMsg) {
     }
     if (res.newAdminKey) {
       toast("You have a new organizer link. The old one no longer works. Bookmark this page again!", "warning");
+      linking.value = null;
       router.replace({ path: `/admin/${res.newAdminKey}`, query: router.currentRoute.value.query });
       return null;
     }
@@ -197,17 +198,17 @@ function removePerson(p) {
   }, `${p.name} removed`);
 }
 
-function link(p, kind, action) {
-  const what = kind === "admin" ? "organizer link" : "gift page link";
-  let send = true;
-  if (action === "send") {
-    if (!confirm(`Email ${p.name} their ${what}${p.invitedAt || kind === "admin" ? " again" : ""}?`)) return;
-  } else {
-    if (!confirm(`Make a new ${what} for ${p.name}? The old link stops working immediately.`)) return;
-    send = confirm(`Email the new ${what} to ${p.email} now?\n(Cancel to just make the link. You can copy it from this page.)`);
-  }
-  call("link", { id: p.id, kind, action, send }, (r) => mergePeople([r.person]),
-    send ? `Sent to ${p.email} ✉️` : "New link created");
+// Emailing or replacing a link opens a dialog whose buttons say exactly what happens (no OK/Cancel popups,
+// where OK is easy to click by reflex and sends an email).
+const linking = ref(null); // {p, kind, action}
+const linkWhat = (kind) => (kind === "admin" ? "organizer link" : "gift page link");
+const link = (p, kind, action) => (linking.value = { p, kind, action });
+
+async function doLink(send) {
+  const { p, kind, action } = linking.value;
+  const res = await call("link", { id: p.id, kind, action, send }, (r) => r.person && mergePeople([r.person]),
+    send ? `Sent to ${p.email} ✉️` : "New link made. Nothing was emailed.");
+  if (res !== null) linking.value = null;
 }
 
 function toggleNotify(p) {
@@ -339,15 +340,15 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
               <ul class="dropdown-menu dropdown-menu-end">
                 <li><h6 class="dropdown-header">Gift page link</h6></li>
                 <li><button class="dropdown-item" @click="viewing = p"><i class="bi bi-eye"></i> View wish list</button></li>
-                <li><button class="dropdown-item" @click="link(p, 'member', 'send')"><i class="bi bi-envelope"></i> Email link {{ p.invitedAt ? "again" : "now" }}</button></li>
+                <li><button class="dropdown-item" @click="link(p, 'member', 'send')"><i class="bi bi-envelope"></i> Email link {{ p.invitedAt ? "again" : "now" }}…</button></li>
                 <li><button class="dropdown-item" @click="copy(memberUrl(p.pk))"><i class="bi bi-clipboard"></i> Copy link</button></li>
-                <li><button class="dropdown-item" @click="link(p, 'member', 'new')"><i class="bi bi-arrow-repeat"></i> Make new link (old one stops working)</button></li>
+                <li><button class="dropdown-item" @click="link(p, 'member', 'new')"><i class="bi bi-arrow-repeat"></i> Make new link…</button></li>
                 <template v-if="p.isAdmin">
                   <li><hr class="dropdown-divider" /></li>
                   <li><h6 class="dropdown-header">Organizer link</h6></li>
-                  <li><button class="dropdown-item" @click="link(p, 'admin', 'send')"><i class="bi bi-envelope-paper"></i> Email organizer link</button></li>
+                  <li><button class="dropdown-item" @click="link(p, 'admin', 'send')"><i class="bi bi-envelope-paper"></i> Email organizer link…</button></li>
                   <li v-if="p.ak"><button class="dropdown-item" @click="copy(adminUrl(p.ak), 'Organizer link')"><i class="bi bi-clipboard"></i> Copy organizer link</button></li>
-                  <li><button class="dropdown-item" @click="link(p, 'admin', 'new')"><i class="bi bi-arrow-repeat"></i> Make new organizer link</button></li>
+                  <li><button class="dropdown-item" @click="link(p, 'admin', 'new')"><i class="bi bi-arrow-repeat"></i> Make new organizer link…</button></li>
                   <li><button class="dropdown-item" @click="toggleNotify(p)"><i class="bi bi-bell"></i> {{ p.notifyOnChanges ? "Stop" : "Start" }} list-change emails</button></li>
                   <li v-if="p.id !== meId"><button class="dropdown-item text-danger" @click="demote(p)"><i class="bi bi-star"></i> Remove organizer access</button></li>
                 </template>
@@ -629,6 +630,32 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
           <button class="btn btn-outline-secondary" @click="importing = null">Cancel</button>
           <button class="btn btn-xmas" :disabled="busy || !importPreview.rows.length || importPreview.errors.length > 0" @click="runImport">
             <span v-if="busy" class="spinner-border spinner-border-sm"></span> Import {{ importPreview.rows.length || "" }}</button>
+        </template>
+      </AppModal>
+
+      <AppModal :show="!!linking" :title="linking?.action === 'new' ? `New ${linkWhat(linking.kind)} for ${linking.p.name}` : `Email ${linking?.p.name}`"
+        @close="linking = null">
+        <template v-if="linking">
+          <template v-if="linking.action === 'send'">
+            <p>This emails <b>{{ linking.p.name }}</b> ({{ linking.p.email }}) their {{ linkWhat(linking.kind) }}
+              <span v-if="linking.kind === 'member'">with the exchange instructions, CC'ing the organizers</span>.</p>
+            <p v-if="linking.kind === 'member' && linking.p.invitedAt" class="small text-muted mb-0">
+              Last invited {{ fmtDate(linking.p.invitedAt) }}.</p>
+            <p v-else-if="linking.kind === 'member' && ex.status !== 'launched'" class="small text-muted mb-0">
+              Invitations haven't been sent to everyone yet. Only {{ linking.p.name }} will get this email.</p>
+          </template>
+          <template v-else>
+            <p>{{ linking.p.name }}'s current {{ linkWhat(linking.kind) }} will <b>stop working immediately</b>.</p>
+            <p class="mb-0">You can email the new link to {{ linking.p.email }}, or just make it and copy it from the ⋯ menu yourself.</p>
+          </template>
+        </template>
+        <template #footer>
+          <button class="btn btn-outline-secondary" :disabled="busy" @click="linking = null">Cancel</button>
+          <template v-if="linking?.action === 'new'">
+            <button class="btn btn-outline-success" :disabled="busy" @click="doLink(false)"><i class="bi bi-link-45deg"></i> Make new link only</button>
+            <button class="btn btn-xmas-red" :disabled="busy" @click="doLink(true)"><i class="bi bi-envelope"></i> Make new link and email it</button>
+          </template>
+          <button v-else class="btn btn-xmas-red" :disabled="busy" @click="doLink(true)"><i class="bi bi-envelope"></i> Send email to {{ linking?.p.name }}</button>
         </template>
       </AppModal>
 

@@ -13,12 +13,12 @@ The setup password and the Gmail app password are only written to backend/samcon
 Steps
   1. Check tools            git, AWS CLI, SAM CLI, GitHub CLI (+ Node.js if building the UI locally)
   2. Check AWS sign-in      `aws sts get-caller-identity`
-  3. Your settings          GitHub user/repo, AWS region, how email is sent, passwords, hosting choice
+  3. Your settings          GitHub user/repo, AWS region, how email is sent, passwords
   4. Email                  Gmail: test the app password (and send yourself a test email);
                             SES: verify the sender address, warn if the account is still in the sandbox
   5. Backend                write backend/samconfig.toml, `sam build`, `sam deploy`, read the API URL
-  6. GitHub repository      commit, create the repo, set the API_URL variable, enable Pages, push
-  7. Publish the UI         GitHub Actions workflow (default) or build locally and push a gh-pages branch
+  6. GitHub repository      commit, create the repo (if needed), push
+  7. Publish the UI         build the page here and push it to the gh-pages branch (no GitHub Actions workflow)
   8. Smoke test             check the API and the site respond, print your links
 """
 
@@ -146,15 +146,14 @@ def http(url, data=None, timeout=15):
 def step_tools():
     header(1, "Check tools", """
         The deployment uses these command-line tools. Anything missing is listed with where to get it.
-        (Node.js is only needed if you choose to build the web page on this computer in step 3.)""")
+        (Node.js builds the web page on this computer in step 7.)""")
     needed = [
         ("git", "Git", "https://git-scm.com/downloads"),
         ("aws", "AWS CLI v2", "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html"),
         ("sam", "AWS SAM CLI", "https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html"),
         ("gh", "GitHub CLI", "https://cli.github.com/"),
+        ("npm", "Node.js (includes npm)", "https://nodejs.org/"),
     ]
-    if state.get("hosting") == "branch":
-        needed.append(("npm", "Node.js (includes npm)", "https://nodejs.org/"))
     missing = []
     for cmd, name, url in needed:
         path = tool(cmd)
@@ -232,15 +231,7 @@ def step_settings():
     state["setup_route"] = ask("Secret name for the 'start a new exchange' page (part of its URL)",
                                state.get("setup_route") or "elf-workshop",
                                lambda v: None if re.fullmatch(r"[a-z0-9-]{3,40}", v or "") else "Use 3-40 lowercase letters, digits or dashes.")
-    say()
-    say("  How should the web page be published to GitHub Pages?")
-    say("    1. GitHub Actions workflow (recommended): GitHub builds it; every push to main republishes.")
-    say("    2. Build here and push a gh-pages branch: no workflow; needs Node.js here; re-run step 7 to update.")
-    choice = ask("Choose 1 or 2", "2" if state.get("hosting") == "branch" else "1",
-                 lambda v: None if v in ("1", "2") else "Type 1 or 2.")
-    state["hosting"] = "branch" if choice == "2" else "workflow"
-    if state["hosting"] == "branch" and not tool("npm"):
-        say("  Note: Node.js (npm) isn't installed here. Install it from https://nodejs.org/ before step 7.")
+    state.pop("hosting", None)  # older versions offered a GitHub Actions workflow; the page is now always built here
 
     say()
     saved = saved_secrets()
@@ -412,8 +403,7 @@ def step_backend():
 def step_github():
     header(6, "GitHub repository", f"""
         Commits the project, creates github.com/{state['github_user']}/{state['repo']} (public: free GitHub Pages
-        needs a public repository; nothing secret is committed), tells it the API URL, and turns on Pages.
-        The order matters: the API_URL variable is set BEFORE the first push, so the first build succeeds.""")
+        needs a public repository; nothing secret is committed) and pushes it. Pages is switched on in step 7.""")
     ok, _ = quiet(["gh", "auth", "status"])
     if not ok:
         say("  The GitHub CLI isn't signed in.")
@@ -444,52 +434,23 @@ def step_github():
     elif not has_origin:
         run(["git", "remote", "add", "origin", f"https://github.com/{full}.git"])
 
-    if state.get("api_url"):
-        run(["gh", "variable", "set", "API_URL", "--repo", full, "--body", state["api_url"]])
-    else:
-        say("  ! No API URL yet (step 5 not done): the page won't be able to reach the backend until it is.")
-    run(["gh", "variable", "set", "SETUP_ROUTE", "--repo", full, "--body", state["setup_route"]])
-
-    if state["hosting"] == "workflow":  # (branch hosting is switched on in step 7, once gh-pages exists)
-        set_pages(full, ["-f", "build_type=workflow"])
-        say("  GitHub Pages: source set to GitHub Actions.")
     run(["git", "push", "-u", "origin", "main"])
 
 
 def step_publish():
     full = f"{state['github_user']}/{state['repo']}"
-    if state["hosting"] == "workflow":
-        header(7, "Publish the web page (GitHub Actions)", """
-            Pushing to main started the "Deploy UI to GitHub Pages" workflow. This waits for it to finish.
-            From now on, every push that changes frontend/ republishes the page automatically.""")
-        run_id = ""
-        for _ in range(12):
-            if DRY_RUN:
-                break
-            run_id = run(["gh", "run", "list", "--repo", full, "--workflow", "pages.yml", "--limit", "1",
-                          "--json", "databaseId", "--jq", ".[0].databaseId"], capture=True, show=False)
-            if run_id:
-                break
-            time.sleep(5)
-        if not run_id and not DRY_RUN:
-            say("  No workflow run found; starting one.")
-            run(["gh", "workflow", "run", "pages.yml", "--repo", full])
-            time.sleep(8)
-            run_id = run(["gh", "run", "list", "--repo", full, "--workflow", "pages.yml", "--limit", "1",
-                          "--json", "databaseId", "--jq", ".[0].databaseId"], capture=True, show=False)
-        run(["gh", "run", "watch", run_id or "<run id>", "--repo", full, "--exit-status"])
-    else:
-        header(7, "Publish the web page (gh-pages branch)", """
-            Builds the page here with your API URL baked in, and pushes the result to the gh-pages branch.
-            Re-run this step (python deploy.py --from 7) whenever the web page changes.""")
-        if not state.get("api_url"):
-            raise SystemExit("  No API URL yet: deploy the backend first (python deploy.py --from 5).")
-        env = {"VITE_API_URL": state["api_url"], "VITE_SETUP_ROUTE": state["setup_route"]}
-        run(["npm", "ci"], cwd=FRONTEND)
-        run(["npm", "run", "build"], cwd=FRONTEND, env=env)
-        run(["npx", "--yes", "gh-pages", "-d", "dist", "-m", "Publish site"], cwd=FRONTEND)
-        set_pages(full, ["-f", "build_type=legacy", "-f", "source[branch]=gh-pages", "-f", "source[path]=/"])
-        say("  GitHub Pages: publishing from the gh-pages branch.")
+    header(7, "Publish the web page (gh-pages branch)", """
+        Builds the page here with your API URL baked in, and pushes the result to the gh-pages branch.
+        No GitHub Actions workflow of yours runs. Re-run this step (python deploy.py --from 7) whenever
+        the web page changes.""")
+    if not state.get("api_url"):
+        raise SystemExit("  No API URL yet: deploy the backend first (python deploy.py --from 5).")
+    env = {"VITE_API_URL": state["api_url"], "VITE_SETUP_ROUTE": state["setup_route"]}
+    run(["npm", "ci"], cwd=FRONTEND)
+    run(["npm", "run", "build"], cwd=FRONTEND, env=env)
+    run(["npx", "--yes", "gh-pages", "-d", "dist", "-m", "Publish site"], cwd=FRONTEND)
+    set_pages(full, ["-f", "build_type=legacy", "-f", "source[branch]=gh-pages", "-f", "source[path]=/"])
+    say("  GitHub Pages: publishing from the gh-pages branch.")
 
 
 def set_pages(full, fields):
@@ -537,8 +498,7 @@ def step_check():
     say("    2. Enter your setup password to create the exchange, and bookmark the organizer link it gives you.")
     say("    3. Add people (or use Import list), then send the invitations.")
     say("  To check email works, run `python deploy.py --test-email` (it emails the sender address from AWS).")
-    say("  Re-run `python deploy.py --from 5` after backend changes; frontend changes publish on push"
-        + (" (or re-run step 7)." if state["hosting"] == "branch" else "."))
+    say("  Re-run `python deploy.py --from 5` after backend changes, or `--from 7` after web page changes.")
 
 
 def test_email_from_aws():

@@ -113,7 +113,7 @@ Data lives in memory only, and emails are printed to the console instead of bein
 python deploy.py            # Windows; `python3 deploy.py` elsewhere. Add --dry-run to preview every command.
 ```
 It checks your tools and AWS sign-in, tests your Gmail app password (or verifies an SES sender), deploys the backend, creates the GitHub
-repository, sets the `API_URL` variable, turns on GitHub Pages, publishes the page and checks it all works.
+repository, builds the page and publishes it to the `gh-pages` branch, turns on GitHub Pages and checks it all works.
 It asks before each command and is safe to re-run (`--from N` resumes at step N). The manual steps it automates:
 
 ### 1. Email (Gmail)
@@ -139,13 +139,18 @@ Note the `ApiUrl` output (the Function URL). `EmailMode=log` writes emails to Cl
 of sending them, which is handy for a dry run. The free-tier DynamoDB allowance is 25 RCU / 25 WCU
 per account across all tables, so lower `CapacityUnits` if other tables already use some of it.
 
-### 3. Frontend (GitHub Pages)
-1. Push this repo to GitHub.
-2. **Settings → Pages → Source: GitHub Actions**.
-3. **Settings → Secrets and variables → Actions → Variables**: add `API_URL` = the `ApiUrl` output
-   (and optionally `SETUP_ROUTE`).
-4. Push to `main`. The workflow builds with Vite and publishes `frontend/dist/` to
-   `https://<you>.github.io/<repo>/`. This should be the same URL as `AppBaseUrl`.
+### 3. Frontend (GitHub Pages, gh-pages branch)
+The page is built on your computer and pushed to a `gh-pages` branch, so no GitHub Actions workflow of
+yours runs (GitHub's own Pages publishing job handles the branch):
+```bash
+cd frontend
+npm ci
+VITE_API_URL=<ApiUrl output> VITE_SETUP_ROUTE=elf-workshop npm run build   # PowerShell: $env:VITE_API_URL="..."; npm run build
+npx gh-pages -d dist
+```
+Then **Settings → Pages → Source: Deploy from a branch → `gh-pages` / root** (only needed once).
+The site is `https://<you>.github.io/<repo>/`, which should be the same URL as `AppBaseUrl`.
+Repeat the build and `npx gh-pages` steps whenever the web page changes (or run `python deploy.py --from 7`).
 
 ### 4. Start an exchange
 Open `https://<you>.github.io/<repo>/#/elf-workshop`, enter the setup password, and you'll get your organizer link.
@@ -182,5 +187,4 @@ frontend/
   src/lib.js         API client, link builders, import parser, toasts
   src/views/         LandingView, SetupView, ParticipantView, AdminView
   src/components/    FestiveScene, NewsTicker, GiftEditor, GiftItems, EveryoneList, AppModal
-.github/workflows/   GitHub Pages build + deploy
 ```

@@ -155,7 +155,12 @@ class ApiTests(unittest.TestCase):
 
     def test_new_link_invalidates_old_key(self):
         bob = self.add("Bob", "Jones")
-        res = self.call("link", self.admin, id=bob["id"], kind="member", action="new", ok=200)
+        self.mail.sent.clear()
+        quiet = self.call("link", self.admin, id=bob["id"], kind="member", action="new", ok=200)["person"]["pk"]
+        self.assertEqual(self.mail.sent, [])  # making a new link emails nobody unless asked
+        self.assertEqual(self.call("load", bob["pk"])[0], 401)
+        bob["pk"] = quiet
+        res = self.call("link", self.admin, id=bob["id"], kind="member", action="new", send=True, ok=200)
         new = res["person"]["pk"]
         self.assertNotEqual(bob["pk"], new)
         self.assertEqual(self.call("load", bob["pk"])[0], 401)
