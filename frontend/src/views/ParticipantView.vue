@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { api, toast } from "../lib.js";
+import { api, toast, useTab } from "../lib.js";
 import EveryoneList from "../components/EveryoneList.vue";
 import GiftEditor from "../components/GiftEditor.vue";
 import GiftItems from "../components/GiftItems.vue";
@@ -9,7 +9,7 @@ const props = defineProps({ accessKey: { type: String, required: true } });
 
 const data = ref(null); // {ex, me, people, giveTo}: the whole page in one request
 const error = ref("");
-const tab = ref(new URLSearchParams(window.location.hash.split("?")[1]).get("tab") || "mine");
+const { tab, redirect: redirectTab } = useTab(["mine", "giving", "all"]); // in the URL: refresh and Back work
 const saving = ref(false);
 
 async function load() {
@@ -36,7 +36,7 @@ const giveTo = computed(() => byId.value[data.value?.giveTo]);
 const chosen = computed(() => (me.value?.buyingFor || []).map((id) => byId.value[id]).filter(Boolean));
 // The "buying for" tab appears when names are drawn, or (no drawing) once the member has picked someone.
 const showGivingTab = computed(() => me.value?.participating && (paired.value || chosen.value.length > 0));
-watch(showGivingTab, (show) => { if (!show && tab.value === "giving") tab.value = "all"; });
+watch(showGivingTab, (show) => { if (!show && tab.value === "giving") redirectTab("all"); });
 
 async function save(gifts) {
   saving.value = true;

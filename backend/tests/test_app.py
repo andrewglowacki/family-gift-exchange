@@ -171,6 +171,24 @@ class ApiTests(unittest.TestCase):
         self.call("people", self.admin, people=[{"id": bob["id"], "isAdmin": False}], ok=200)
         self.assertEqual(self.call("load", bob["ak"])[0], 401)
 
+    def test_organizer_can_demote_others_but_not_themselves(self):
+        me = self.admin_state()["meId"]
+        bob = self.add("Bob", "Jones")
+        bob = self.call("people", self.admin, people=[{"id": bob["id"], "isAdmin": True}], ok=200)["people"][0]
+        # Even with another organizer around, nobody can demote or remove themselves...
+        status, res = self.call("people", self.admin, people=[{"id": me, "isAdmin": False}])
+        self.assertEqual(status, 400)
+        self.assertIn("your own organizer access", res["error"])
+        self.assertEqual(self.call("remove", self.admin, id=me)[0], 400)
+        self.assertEqual(self.call("people", bob["ak"], people=[{"id": bob["id"], "isAdmin": False}])[0], 400)
+        # ...but either can demote the other, which ends the other's organizer link.
+        self.call("people", bob["ak"], people=[{"id": me, "isAdmin": False}], ok=200)
+        self.assertEqual(self.call("load", self.admin)[0], 401)
+        demoted = self.call("people", bob["ak"], people=[{"id": me, "isAdmin": True}], ok=200)["people"][0]
+        self.assertTrue(demoted["isAdmin"])
+        # Editing your own details without touching isAdmin still works.
+        self.call("people", bob["ak"], people=[{"id": bob["id"], "name": "Robert"}], ok=200)
+
     def test_last_admin_protected(self):
         me = self.admin_state()["meId"]
         self.assertEqual(self.call("remove", self.admin, id=me)[0], 400)

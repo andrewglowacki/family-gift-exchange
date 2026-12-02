@@ -4,6 +4,7 @@
     python deploy.py              # Windows (or `python3 deploy.py` on macOS/Linux/WSL)
     python deploy.py --dry-run    # show every command it would run, without running anything
     python deploy.py --from 5     # jump to a step (e.g. after fixing something)
+    python deploy.py --test-email # only send a test email from the deployed backend (AWS) to the sender address
 
 It explains each step, asks before running anything, and is safe to re-run: finished steps are detected
 and skipped. Your answers (except the setup password) are remembered in deploy.local.json (git-ignored).
@@ -293,7 +294,7 @@ def step_email():
     if state.get("email_mode", "gmail") == "ses":
         return step_ses()
     header(4, "Email (Gmail)", f"""
-        Checks that the app password signs in to {state['sender']}, and can send you a test email.""")
+        Checks that the app password signs in to {state['sender']}.""")
     app_pw = state.get("_smtp_password") or saved_secrets().get("SmtpPassword")
     if not app_pw:
         raise SystemExit("  No Gmail app password yet: run step 3 first (python deploy.py --from 3).")
@@ -302,12 +303,6 @@ def step_email():
             with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20, context=ssl.create_default_context()) as smtp:
                 smtp.login(state["sender"], app_pw)
                 say(f"  OK  Signed in to Gmail as {state['sender']}.")
-                if not DRY_RUN and yes(f"Send a test email to {state['sender']}?"):
-                    smtp.sendmail(state["sender"], [state["sender"]],
-                                  f"From: {state.get('sender_name') or 'Family Gift Exchange'} <{state['sender']}>\r\n"
-                                  f"To: {state['sender']}\r\nSubject: Gift exchange test email\r\n\r\n"
-                                  "Ho ho ho! If you're reading this, the gift exchange can send email.\r\n")
-                    say("  Sent. Check that inbox (and its spam folder).")
             return
         except smtplib.SMTPAuthenticationError:
             say("  !! Gmail refused the sign-in. Check that 2-Step Verification is on, the address is right,")
@@ -315,7 +310,7 @@ def step_email():
         except (OSError, smtplib.SMTPException) as err:
             say(f"  !! Couldn't reach Gmail's mail server from this computer: {err}")
             say("     Many home networks, routers and antivirus programs block outgoing mail ports. That's fine:")
-            say("     the real emails are sent from AWS, not from here. Step 8 can send a test email from AWS instead.")
+            say("     the real emails are sent from AWS, not from here. `python deploy.py --test-email` checks it from AWS instead.")
             if DRY_RUN or yes("Skip this check and continue?"):
                 state["_gmail_unchecked"] = True
                 return
@@ -456,8 +451,7 @@ def step_github():
     run(["gh", "variable", "set", "SETUP_ROUTE", "--repo", full, "--body", state["setup_route"]])
 
     if state["hosting"] == "workflow":  # (branch hosting is switched on in step 7, once gh-pages exists)
-        ok, _ = quiet(["gh", "api", f"repos/{full}/pages"])
-        run(["gh", "api", "-X", "PUT" if ok else "POST", f"repos/{full}/pages", "-f", "build_type=workflow"], capture=True)
+        set_pages(full, ["-f", "build_type=workflow"])
         say("  GitHub Pages: source set to GitHub Actions.")
     run(["git", "push", "-u", "origin", "main"])
 
@@ -494,10 +488,29 @@ def step_publish():
         run(["npm", "ci"], cwd=FRONTEND)
         run(["npm", "run", "build"], cwd=FRONTEND, env=env)
         run(["npx", "--yes", "gh-pages", "-d", "dist", "-m", "Publish site"], cwd=FRONTEND)
-        ok, _ = quiet(["gh", "api", f"repos/{full}/pages"])
-        run(["gh", "api", "-X", "PUT" if ok else "POST", f"repos/{full}/pages",
-             "-f", "source[branch]=gh-pages", "-f", "source[path]=/"], capture=True)
+        set_pages(full, ["-f", "build_type=legacy", "-f", "source[branch]=gh-pages", "-f", "source[path]=/"])
         say("  GitHub Pages: publishing from the gh-pages branch.")
+
+
+def set_pages(full, fields):
+    """Turns GitHub Pages on with these settings, or updates them if it's already on. GitHub can switch Pages
+    on by itself moments after a gh-pages branch is pushed, so "already enabled" (HTTP 409) just means update."""
+    say(f"  $ gh api repos/{full}/pages {' '.join(fields)}")
+    if DRY_RUN:
+        return
+    ok, out = quiet(["gh", "api", "-X", "POST", f"repos/{full}/pages", *fields])
+    if ok:
+        return
+    if "409" not in out and "already" not in out.lower():
+        say(out)
+        raise SystemExit(f"\n  Couldn't turn on GitHub Pages. Fix the problem above, then re-run: python deploy.py --from {state.get('_step', 1)}")
+    for attempt in range(3):
+        ok, out = quiet(["gh", "api", "-X", "PUT", f"repos/{full}/pages", *fields])
+        if ok:
+            return
+        time.sleep(5)
+    say(out)
+    raise SystemExit(f"\n  Couldn't update the GitHub Pages settings. Fix the problem above, then re-run: python deploy.py --from {state.get('_step', 1)}")
 
 
 def step_check():
@@ -512,8 +525,6 @@ def step_check():
         say(f"  {'OK ' if good else '!! '} API {state['api_url']} -> HTTP {code}" + ("" if good else f": {body[:120]}"))
         if code == 403:
             say("      A 403 usually means the Lambda function URL isn't public: check the stack's resource policy.")
-    if state.get("api_url") and yes(f"Send a test email from AWS to {state['sender']}?"):
-        test_email_from_aws()
     for attempt in range(12):
         code, _ = http(site_url())
         if code == 200:
@@ -525,6 +536,7 @@ def step_check():
     say(f"    1. Open {site_url()}#/{state['setup_route']}")
     say("    2. Enter your setup password to create the exchange, and bookmark the organizer link it gives you.")
     say("    3. Add people (or use Import list), then send the invitations.")
+    say("  To check email works, run `python deploy.py --test-email` (it emails the sender address from AWS).")
     say("  Re-run `python deploy.py --from 5` after backend changes; frontend changes publish on push"
         + (" (or re-run step 7)." if state["hosting"] == "branch" else "."))
 
@@ -561,12 +573,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
     parser.add_argument("--from", dest="start", type=int, default=1, metavar="STEP", help="start at this step (1-8)")
+    parser.add_argument("--test-email", action="store_true",
+                        help="just send a test email from the deployed backend to the sender address, then stop")
     args = parser.parse_args()
     DRY_RUN = args.dry_run
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, encoding="utf-8") as f:
             state.update(json.load(f))
     say("Family Gift Exchange: deployment walkthrough" + ("   [DRY RUN: nothing will be changed]" if DRY_RUN else ""))
+    if args.test_email:
+        if not state.get("stack") or not state.get("sender"):
+            raise SystemExit("  Nothing deployed yet: run python deploy.py first.")
+        say(f"  Sending a test email from AWS to {state['sender']}...")
+        test_email_from_aws()
+        return
     if args.start > 3 and not state.get("github_user"):
         say("  (No saved settings yet, so starting with step 3: your settings.)")
         args.start = 3

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { adminUrl, api, copy, fmtDate, memberUrl, parseImport, toast } from "../lib.js";
+import { adminUrl, api, copy, fmtDate, memberUrl, parseImport, toast, useTab } from "../lib.js";
 import AppModal from "../components/AppModal.vue";
 import EveryoneList from "../components/EveryoneList.vue";
 import GiftItems from "../components/GiftItems.vue";
@@ -15,7 +15,7 @@ const ex = ref(null);
 const people = ref([]);
 const meId = ref(null);
 const error = ref("");
-const tab = ref(new URLSearchParams(window.location.hash.split("?")[1]).get("tab") || "people");
+const { tab } = useTab(["people", "pairs", "send", "lists", "settings"]); // in the URL: refresh and Back work
 const busy = ref(false);
 const editing = ref(null); // person form in the modal
 const viewing = ref(null); // person whose wish list is shown in a modal
@@ -55,7 +55,7 @@ async function call(op, args, onOk, okMsg) {
     }
     if (res.newAdminKey) {
       toast("You have a new organizer link. The old one no longer works. Bookmark this page again!", "warning");
-      router.replace(`/admin/${res.newAdminKey}`);
+      router.replace({ path: `/admin/${res.newAdminKey}`, query: router.currentRoute.value.query });
       return null;
     }
     onOk?.(res);
@@ -159,6 +159,8 @@ const blankPerson = (family = "") => ({
 });
 const openAdd = () => (editing.value = blankPerson());
 const openEdit = (p) => (editing.value = { ...p, pinnedTo: p.pinnedTo || "" });
+// Organizers can demote others, never themselves (the server enforces this too).
+const isSelfAdmin = computed(() => editing.value?.id === meId.value && byId.value[meId.value]?.isAdmin);
 
 async function savePerson() {
   const p = editing.value;
@@ -179,6 +181,13 @@ async function runImport() {
   const res = await call("people", { people: rows }, (r) => mergePeople(r.people),
     (r) => `Imported ${r.people.length} ${r.people.length === 1 ? "person" : "people"} 🎄`);
   if (res) importing.value = null;
+}
+
+function demote(p) {
+  if (!confirm(`Remove ${p.name}'s organizer access? Their organizer link stops working immediately. `
+    + "They keep their gift page and wish list.")) return;
+  call("people", { people: [{ id: p.id, isAdmin: false }] }, (r) => mergePeople(r.people),
+    `${p.name} is no longer an organizer`);
 }
 
 function removePerson(p) {
@@ -340,9 +349,12 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
                   <li v-if="p.ak"><button class="dropdown-item" @click="copy(adminUrl(p.ak), 'Organizer link')"><i class="bi bi-clipboard"></i> Copy organizer link</button></li>
                   <li><button class="dropdown-item" @click="link(p, 'admin', 'new')"><i class="bi bi-arrow-repeat"></i> Make new organizer link</button></li>
                   <li><button class="dropdown-item" @click="toggleNotify(p)"><i class="bi bi-bell"></i> {{ p.notifyOnChanges ? "Stop" : "Start" }} list-change emails</button></li>
+                  <li v-if="p.id !== meId"><button class="dropdown-item text-danger" @click="demote(p)"><i class="bi bi-star"></i> Remove organizer access</button></li>
                 </template>
-                <li><hr class="dropdown-divider" /></li>
-                <li><button class="dropdown-item text-danger" @click="removePerson(p)"><i class="bi bi-trash"></i> Remove</button></li>
+                <template v-if="p.id !== meId">
+                  <li><hr class="dropdown-divider" /></li>
+                  <li><button class="dropdown-item text-danger" @click="removePerson(p)"><i class="bi bi-trash"></i> Remove</button></li>
+                </template>
               </ul>
             </div>
           </div>
@@ -557,8 +569,9 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
             <label class="form-check-label" for="fp">Taking part in the exchange</label>
           </div>
           <div class="form-check">
-            <input v-model="editing.isAdmin" class="form-check-input" type="checkbox" id="fa" />
+            <input v-model="editing.isAdmin" class="form-check-input" type="checkbox" id="fa" :disabled="isSelfAdmin" />
             <label class="form-check-label" for="fa">Organizer <span class="text-muted small">(gets an organizer link by email, CC'd on invitations)</span></label>
+            <div v-if="isSelfAdmin" class="form-text">You can't remove your own organizer access. Another organizer can.</div>
           </div>
           <div v-if="editing.isAdmin" class="form-check ms-4">
             <input v-model="editing.notifyOnChanges" class="form-check-input" type="checkbox" id="fn" />

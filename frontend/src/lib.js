@@ -1,4 +1,5 @@
-import { reactive } from "vue";
+import { computed, reactive } from "vue";
+import { useRoute, useRouter } from "vue-router";
 
 export const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 
@@ -97,4 +98,26 @@ export function seededRandom(seed) {
     chance: (p) => next() < p,
     range: (a, b) => a + next() * (b - a),
   };
+}
+
+
+/**
+ * The page's current tab, kept in the URL (`#/p/<key>?tab=all`) so refreshing, bookmarking or sharing the
+ * link opens the same tab. Unknown values fall back to the first tab. Each tab switch is a history entry, so
+ * the browser's Back button returns to the previously visited tab. `redirect(tab)` switches without adding an
+ * entry, for when the page itself has to move away from a tab (Back would otherwise bounce straight back).
+ */
+export function useTab(tabs) {
+  const route = useRoute();
+  const router = useRouter();
+  const go = (tab, replace) => {
+    if (tab === (tabs.includes(route.query.tab) ? route.query.tab : tabs[0])) return;
+    const query = { ...route.query, tab: tab === tabs[0] ? undefined : tab };
+    return replace ? router.replace({ query }) : router.push({ query });
+  };
+  const tab = computed({
+    get: () => (tabs.includes(route.query.tab) ? route.query.tab : tabs[0]),
+    set: (value) => go(value, false),
+  });
+  return { tab, redirect: (value) => go(value, true) };
 }

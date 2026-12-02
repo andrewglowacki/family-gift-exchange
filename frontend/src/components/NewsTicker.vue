@@ -50,7 +50,7 @@ const duration = `${Math.round(shuffled.join("").length / 9)}s`;
 
 <template>
   <div class="ticker" role="marquee" aria-label="North Pole News headlines">
-    <div class="ticker-label">🗞️ NORTH POLE NEWS</div>
+    <div class="ticker-label">NORTH POLE NEWS</div>
     <div class="ticker-track">
       <div class="ticker-items" :style="{ animationDuration: duration }">
         <!-- two copies so the loop is seamless -->
@@ -79,7 +79,7 @@ const duration = `${Math.round(shuffled.join("").length / 9)}s`;
   background: var(--xmas-gold);
   color: #3a2600;
   font-weight: 800;
-  padding: 0.35rem 0.8rem;
+  padding: 0.35rem 0.5rem;
   letter-spacing: 0.04em;
   white-space: nowrap;
   box-shadow: 4px 0 8px rgba(0, 0, 0, 0.25);

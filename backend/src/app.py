@@ -400,6 +400,9 @@ class App:
         items = body.get("people")
         if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
             raise ApiError(400, "people must be a non-empty list")
+        me_id = ctx["me"]["id"]
+        if any(i.get("id") == me_id and "isAdmin" in i and not _bool(i, "isAdmin") for i in items):
+            raise ApiError(400, "You can't remove your own organizer access. Another organizer can do that for you.")
         people = self.store.list_people(ex["id"])
         by_id = {p["id"]: p for p in people}
         existing = {(p["name"].lower(), p["email"].lower()) for p in people}
@@ -493,6 +496,8 @@ class App:
     def remove_person(self, ctx, body):
         ex = ctx["ex"]
         person = self._person_or_404(ex, body.get("id"))
+        if person["id"] == ctx["me"]["id"]:
+            raise ApiError(400, "You can't remove yourself. Another organizer can do that for you.")
         people = self.store.list_people(ex["id"])
         if person.get("isAdmin") and not any(p.get("isAdmin") for p in people if p["id"] != person["id"]):
             raise ApiError(400, "The exchange needs at least one organizer. Make someone else an organizer first.")
