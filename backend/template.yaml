@@ -90,6 +90,7 @@ Resources:
           EMAIL_MODE: !Ref EmailMode
           SMTP_PASSWORD: !Ref SmtpPassword
           SENDER_NAME: !Ref SenderName
+          SCHEDULE_TIMEZONE: !Ref ScheduleTimezone
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref GiftTable

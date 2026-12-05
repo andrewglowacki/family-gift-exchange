@@ -340,13 +340,13 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
               <ul class="dropdown-menu dropdown-menu-end">
                 <li><h6 class="dropdown-header">Gift page link</h6></li>
                 <li><button class="dropdown-item" @click="viewing = p"><i class="bi bi-eye"></i> View wish list</button></li>
-                <li><button class="dropdown-item" @click="link(p, 'member', 'send')"><i class="bi bi-envelope"></i> Email link {{ p.invitedAt ? "again" : "now" }}…</button></li>
+                <li v-if="!ex.emailsClosed"><button class="dropdown-item" @click="link(p, 'member', 'send')"><i class="bi bi-envelope"></i> Email link {{ p.invitedAt ? "again" : "now" }}…</button></li>
                 <li><button class="dropdown-item" @click="copy(memberUrl(p.pk))"><i class="bi bi-clipboard"></i> Copy link</button></li>
                 <li><button class="dropdown-item" @click="link(p, 'member', 'new')"><i class="bi bi-arrow-repeat"></i> Make new link…</button></li>
                 <template v-if="p.isAdmin">
                   <li><hr class="dropdown-divider" /></li>
                   <li><h6 class="dropdown-header">Organizer link</h6></li>
-                  <li><button class="dropdown-item" @click="link(p, 'admin', 'send')"><i class="bi bi-envelope-paper"></i> Email organizer link…</button></li>
+                  <li v-if="!ex.emailsClosed"><button class="dropdown-item" @click="link(p, 'admin', 'send')"><i class="bi bi-envelope-paper"></i> Email organizer link…</button></li>
                   <li v-if="p.ak"><button class="dropdown-item" @click="copy(adminUrl(p.ak), 'Organizer link')"><i class="bi bi-clipboard"></i> Copy organizer link</button></li>
                   <li><button class="dropdown-item" @click="link(p, 'admin', 'new')"><i class="bi bi-arrow-repeat"></i> Make new organizer link…</button></li>
                   <li><button class="dropdown-item" @click="toggleNotify(p)"><i class="bi bi-bell"></i> {{ p.notifyOnChanges ? "Stop" : "Start" }} daily list-change summary</button></li>
@@ -468,6 +468,10 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
 
       <!-- INVITATIONS & REMINDERS -->
       <div v-if="tab === 'send'">
+        <div v-if="ex.emailsClosed" class="alert alert-secondary">
+          <i class="bi bi-envelope-slash"></i> Christmas Eve has passed, so this exchange doesn't send emails any more.
+          Links still work: copy them from the menu next to each name on the People tab.
+        </div>
         <div class="card card-festive red mb-4">
           <div class="card-header"><i class="bi bi-send"></i> {{ ex.status === "launched" ? "Re-send invitations" : "Start the exchange" }}</div>
           <div class="card-body">
@@ -480,7 +484,7 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
             <label class="form-label fw-semibold">Message from the organizers (optional)</label>
             <textarea v-model="settings.message" class="form-control mb-3" rows="4" maxlength="2000"
               placeholder="e.g. We'll open presents at Grandma's on Christmas Eve. Please keep gifts around $50!"></textarea>
-            <button class="btn btn-xmas-red btn-lg" :disabled="busy || !participants.length" @click="launch">
+            <button class="btn btn-xmas-red btn-lg" :disabled="busy || ex.emailsClosed || !participants.length" @click="launch">
               <span v-if="busy" class="spinner-border spinner-border-sm"></span>
               <i v-else class="bi bi-envelope-paper-heart"></i> {{ ex.status === "launched" ? "Re-send to everyone" : "Send invitations" }}
             </button>
@@ -502,13 +506,13 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
                 v-if="needIdeas.length">: {{ needIdeas.map((p) => p.name).join(", ") }}</span>.
             </p>
             <div class="form-check form-switch mb-3">
-              <input v-model="settings.reminders" class="form-check-input" type="checkbox" id="rem" :disabled="busy"
+              <input v-model="settings.reminders" class="form-check-input" type="checkbox" id="rem" :disabled="busy || ex.emailsClosed"
                 @change="call('settings', { reminders: settings.reminders }, (r) => setEx(r.ex), settings.reminders ? 'Weekly reminders on 🦌' : 'Weekly reminders off')" />
               <label class="form-check-label" for="rem">
                 Email them a reminder <b>every week</b> (with a silly Christmas joke) until they have {{ MIN_IDEAS }} ideas
               </label>
             </div>
-            <button class="btn btn-outline-success" :disabled="busy || ex.status !== 'launched' || !needIdeas.length" @click="remindNow">
+            <button class="btn btn-outline-success" :disabled="busy || ex.emailsClosed || ex.status !== 'launched' || !needIdeas.length" @click="remindNow">
               <i class="bi bi-send"></i> Send reminders now</button>
             <span v-if="ex.status !== 'launched'" class="small text-muted ms-2">Available after invitations go out. Weekly reminders also only start then.</span>
           </div>
@@ -646,16 +650,17 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
           </template>
           <template v-else>
             <p>{{ linking.p.name }}'s current {{ linkWhat(linking.kind) }} will <b>stop working immediately</b>.</p>
-            <p class="mb-0">You can email the new link to {{ linking.p.email }}, or just make it and copy it from the ⋯ menu yourself.</p>
+            <p v-if="ex.emailsClosed" class="mb-0">Emails have stopped since Christmas Eve, so copy the new link from the ⋯ menu and send it yourself.</p>
+            <p v-else class="mb-0">You can email the new link to {{ linking.p.email }}, or just make it and copy it from the ⋯ menu yourself.</p>
           </template>
         </template>
         <template #footer>
           <button class="btn btn-outline-secondary" :disabled="busy" @click="linking = null">Cancel</button>
           <template v-if="linking?.action === 'new'">
             <button class="btn btn-outline-success" :disabled="busy" @click="doLink(false)"><i class="bi bi-link-45deg"></i> Make new link only</button>
-            <button class="btn btn-xmas-red" :disabled="busy" @click="doLink(true)"><i class="bi bi-envelope"></i> Make new link and email it</button>
+            <button v-if="!ex.emailsClosed" class="btn btn-xmas-red" :disabled="busy" @click="doLink(true)"><i class="bi bi-envelope"></i> Make new link and email it</button>
           </template>
-          <button v-else class="btn btn-xmas-red" :disabled="busy" @click="doLink(true)"><i class="bi bi-envelope"></i> Send email to {{ linking?.p.name }}</button>
+          <button v-else class="btn btn-xmas-red" :disabled="busy || ex.emailsClosed" @click="doLink(true)"><i class="bi bi-envelope"></i> Send email to {{ linking?.p.name }}</button>
         </template>
       </AppModal>
 

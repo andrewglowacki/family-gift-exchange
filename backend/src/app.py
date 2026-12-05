@@ -66,6 +66,37 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def today_tz():
+    """The schedules' timezone (SCHEDULE_TIMEZONE), so dates match the family's calendar."""
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(os.environ.get("SCHEDULE_TIMEZONE") or "America/New_York")
+    except Exception:  # noqa: BLE001  (no tz database: fall back to UTC)
+        return timezone.utc
+
+
+def local_today():
+    return datetime.fromisoformat(now()).astimezone(today_tz()).date()
+
+
+def emails_closed(ex, today=None):
+    """True from Dec 25 of the exchange's Christmas on: no more emails of any kind for it. Its Christmas is the
+    first Dec 24 on or after the day it was created (local time), so next year's new exchange starts fresh."""
+    today = today or local_today()
+    created = ex.get("createdAt")
+    try:
+        start = datetime.fromisoformat(created).astimezone(today_tz()).date() if created else today
+    except ValueError:
+        start = today
+    eve = start.replace(month=12, day=24)
+    if start > eve:
+        eve = eve.replace(year=eve.year + 1)
+    return today > eve
+
+
+CLOSED_MSG = "Christmas Eve has passed, so this exchange doesn't send emails any more."
+
+
 def new_token():
     return secrets.token_urlsafe(24)
 
@@ -200,8 +231,10 @@ class App:
 
     @staticmethod
     def admin_exchange(ex):
-        return {k: ex.get(k) for k in ("name", "mode", "status", "message", "budget", "eventDate", "pairings",
-                                       "pairingsDrawnAt", "launchedAt", "reminders")}
+        out = {k: ex.get(k) for k in ("name", "mode", "status", "message", "budget", "eventDate", "pairings",
+                                      "pairingsDrawnAt", "launchedAt", "reminders")}
+        out["emailsClosed"] = emails_closed(ex)
+        return out
 
     @staticmethod
     def public_person(p):
@@ -451,6 +484,9 @@ class App:
     def _after_people_saved(self, ctx, ex, by_id, changed, new_admins, new_people, skipped):
         warnings = []
         all_people = list(by_id.values())
+        if emails_closed(ex) and (new_admins or (ex.get("status") == "launched" and new_people)):
+            warnings.append(f"{CLOSED_MSG} Nobody was emailed: share links from the menu next to each name.")
+            new_admins, new_people = [], []
         for person in new_admins:
             try:
                 self._send_admin_link(person, ex)
@@ -505,6 +541,8 @@ class App:
             raise ApiError(400, "kind must be member|admin and action send|new")
         if kind == "admin" and not person.get("isAdmin"):
             raise ApiError(400, f"{person['name']} is not an organizer.")
+        if (action == "send" or _bool(body, "send")) and emails_closed(ex):
+            raise ApiError(400, CLOSED_MSG)
         if action == "new":
             self._issue_key(person, "admin" if kind == "admin" else "participant")
             self.store.put_person(person)
@@ -537,6 +575,8 @@ class App:
 
     def launch(self, ctx, body):
         ex = ctx["ex"]
+        if emails_closed(ex):
+            raise ApiError(400, CLOSED_MSG)
         if "message" in body:
             ex["message"] = _str(body, "message", 2000)
         people = self.store.list_people(ex["id"])
@@ -566,13 +606,14 @@ class App:
 
     def send_reminders(self, ex):
         """Email every member with fewer than MIN_IDEAS ideas. Returns {personId: remindedAt}."""
-        done = {}
+        done, today = {}, local_today()
         for person in self.store.list_people(ex["id"]):
             if not _participating(person) or len(person.get("gifts") or []) >= MIN_IDEAS:
                 continue
             try:
                 self._send(person["email"],
-                           reminder_email(person, ex, self.member_url(person), self.rng.choice(QUIPS), MIN_IDEAS))
+                           reminder_email(person, ex, self.member_url(person), self.rng.choice(QUIPS), MIN_IDEAS,
+                                          today))
                 person["lastRemindedAt"] = now()
                 self.store.put_person(person)
                 done[person["id"]] = person["lastRemindedAt"]
@@ -581,6 +622,8 @@ class App:
         return done
 
     def remind_now(self, ctx, body):
+        if emails_closed(ctx["ex"]):
+            raise ApiError(400, CLOSED_MSG)
         if ctx["ex"].get("status") != "launched":
             raise ApiError(400, "Send the invitations first.")
         return {"reminded": self.send_reminders(ctx["ex"])}
@@ -592,6 +635,8 @@ class App:
             ex = self.store.get_exchange(ex_id)
             if not ex or not ex.get("reminders"):
                 continue
+            if emails_closed(ex):
+                continue  # season over: drop it from the weekly run for good
             keep.add(ex_id)
             if ex.get("status") == "launched":
                 total += len(self.send_reminders(ex))
@@ -678,12 +723,17 @@ class App:
     def nightly_checks(self):
         sent = 0
         cutoff = now()
-        for ex_id in self.store.get_ids("EXCHANGES"):
+        ids = self.store.get_ids("EXCHANGES")
+        keep = set()
+        for ex_id in ids:
             ex = self.store.get_exchange(ex_id)
-            if ex:
+            if ex and not emails_closed(ex):
+                keep.add(ex_id)
                 sent += self.send_digests(ex, cutoff)
                 ex = self.store.get_exchange(ex_id) or ex
                 sent += self.check_claims(ex)
+        if keep != ids:
+            self.store.set_ids("EXCHANGES", keep)  # finished seasons (and deleted exchanges) leave the nightly run
         log.info("nightly checks: %d emails", sent)
         return sent
 

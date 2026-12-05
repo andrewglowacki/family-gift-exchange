@@ -5,6 +5,7 @@ import os
 import random
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -252,14 +253,56 @@ class ApiTests(unittest.TestCase):
         self.call("launch", self.admin, ok=200)
         self.call("settings", self.admin, reminders=True, ok=200)
         self.mail.sent.clear()
-        self.assertEqual(self.app.weekly_reminders(), 2)  # Ann (0 ideas) and Bob, not Cat
+        from datetime import date
+        with mock.patch("app.local_today", return_value=date(2026, 12, 5)):
+            self.assertEqual(self.app.weekly_reminders(), 2)  # Ann (0 ideas) and Bob, not Cat
         self.assertEqual(sorted(m["to"][0] for m in self.mail.sent), ["ann@x.com", "bob@x.com"])
         self.assertTrue(any(q in self.mail.sent[0]["text"] for q in QUIPS))
+        self.assertIn("19 days until Christmas Eve", self.mail.sent[0]["text"])
+        self.assertIn("(19 days until Christmas Eve)", self.mail.sent[0]["subject"])
         self.call("settings", self.admin, reminders=False, ok=200)
         self.assertEqual(self.app.weekly_reminders(), 0)
         self.assertEqual(self.store.get_ids("REMINDERS"), set())
         self.assertEqual(len(self.call("remind", self.admin, ok=200)["reminded"]), 2)  # manual still works
 
+    def test_no_emails_after_christmas_eve(self):
+        from datetime import date
+        from app import emails_closed
+        bob = self.add("Bob", "Jones")
+        self.call("people", self.admin, people=[{"id": bob["id"], "isAdmin": True, "notifyOnChanges": True}], ok=200)
+        self.call("settings", self.admin, mode="unpaired", reminders=True, ok=200)
+        self.call("launch", self.admin, ok=200)
+        ex_id = next(iter(self.store.get_ids("EXCHANGES")))
+        ex = self.store.get_exchange(ex_id)
+        year = int(ex["createdAt"][:4])
+        if ex["createdAt"][5:10] > "12-24":
+            year += 1
+        self.assertFalse(emails_closed(ex, date(year, 12, 24)))
+        self.assertTrue(emails_closed(ex, date(year, 12, 25)))
+        self.assertTrue(emails_closed(ex, date(year + 1, 3, 1)))
+        self.call("gifts", bob["pk"], gifts=[{"text": "socks"}], ok=200)
+        self.mail.sent.clear()
+        with mock.patch("app.local_today", return_value=date(year, 12, 25)):
+            self.assertEqual(self.app.weekly_reminders(), 0)
+            self.assertEqual(self.app.nightly_checks(), 0)
+            for op, extra in (("launch", {}), ("remind", {}), ("link", {"id": bob["id"], "action": "send"})):
+                st, res = self.call(op, self.admin, **extra)
+                self.assertEqual(st, 400)
+                self.assertIn("Christmas Eve has passed", res["error"])
+            res = self.call("people", self.admin, people=[{"name": "Dan", "email": "dan@x.com"}], ok=200)
+            self.assertTrue(any("Christmas Eve" in w for w in res["warnings"]))
+            self.assertTrue(self.call("load", self.admin, ok=200)["ex"]["emailsClosed"])
+        self.assertEqual(self.mail.sent, [])
+        self.assertEqual(self.store.get_ids("REMINDERS"), set())  # season over: off the schedules for good
+        self.assertEqual(self.store.get_ids("EXCHANGES"), set())
+
+    def test_christmas_eve_countdown(self):
+        from datetime import date
+        from emails import christmas_eve_countdown
+        self.assertEqual(christmas_eve_countdown(date(2026, 12, 5)), "19 days until Christmas Eve")
+        self.assertEqual(christmas_eve_countdown(date(2026, 12, 23)), "Christmas Eve is tomorrow!")
+        self.assertEqual(christmas_eve_countdown(date(2026, 12, 24)), "It's Christmas Eve!")
+        self.assertIsNone(christmas_eve_countdown(date(2026, 12, 26)))
 
     def test_nightly_claim_conflicts(self):
         bob, cat, dan = self.add("Bob", "Jones"), self.add("Cat", "Lee"), self.add("Dan", "Kim")
@@ -325,8 +368,9 @@ class Clock:
 
     def __enter__(self):
         import app as app_module
-        self.module, self.real, self.day = app_module, app_module.now, 1
-        app_module.now = lambda: f"2030-12-{self.day:02d}T07:00:00+00:00"
+        from datetime import datetime
+        self.module, self.real, self.day, year = app_module, app_module.now, 1, datetime.now().year
+        app_module.now = lambda: f"{year}-12-{self.day:02d}T12:00:00+00:00"  # early December, before Christmas Eve
         return self
 
     def tick(self):

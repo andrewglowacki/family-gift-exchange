@@ -40,7 +40,10 @@ from anywhere. Change its route with the `SETUP_ROUTE` repository variable if yo
   is sent on days without changes, and saving a list never emails anyone straight away.
 * **Weekly reminders** (optional, per exchange) go to members with fewer than 3 ideas, each with a
   random Christmas joke ("Rudolph's nose is dimming with every empty slot on your wish list…").
-  They run on Saturdays at 11 am. Organizers can also *Send reminders now*.
+  They run on Saturdays at 11 am and count down the days to Christmas Eve. Organizers can also *Send reminders now*.
+* **Emails stop after Christmas Eve.** From December 25 an exchange sends nothing at all (no summaries, reminders,
+  alerts, invitations or links); links keep working and organizers can still copy them. An exchange's Christmas is
+  the first December 24 on or after the day it was created, so next year's new exchange emails as normal.
 * Scheduled emails use the `ScheduleTimezone` setting (default `America/New_York`; `deploy.py` asks).
 
 ### Importing people

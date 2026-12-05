@@ -302,8 +302,21 @@ QUIPS = [
 ]
 
 
-def reminder_email(person, exchange, url, quip, min_ideas):
+def christmas_eve_countdown(today):
+    """'18 days until Christmas Eve', or None once it has passed. today: a datetime.date."""
+    days = (today.replace(month=12, day=24) - today).days
+    if days < 0:
+        return None
+    if days == 0:
+        return "It's Christmas Eve!"
+    if days == 1:
+        return "Christmas Eve is tomorrow!"
+    return f"{days} days until Christmas Eve"
+
+
+def reminder_email(person, exchange, url, quip, min_ideas, today=None):
     name = exchange["name"]
+    countdown = christmas_eve_countdown(today) if today else None
     have = len(person.get("gifts") or [])
     need = min_ideas - have
     status = (
@@ -312,16 +325,19 @@ def reminder_email(person, exchange, url, quip, min_ideas):
     )
     inner = (
         f"<p>Hi <b>{e(person['name'])}</b>,</p>"
-        f'<div style="border-left:4px solid {GOLD};background:{CREAM};padding:12px 16px;margin:16px 0;'
+        + (f'<p style="font-size:20px;font-weight:bold;color:{RED};margin:12px 0">&#127876; {e(countdown)}</p>'
+           if countdown else "")
+        + f'<div style="border-left:4px solid {GOLD};background:{CREAM};padding:12px 16px;margin:16px 0;'
         f'font-style:italic">&#127877; {e(quip)}</div>'
         f"<p><b>{e(status)}</b> Adding at least {min_ideas} ideas helps whoever's buying for you.</p>"
         f"{_button(url, 'Add my gift ideas')}"
     )
     text = (
-        f"Hi {person['name']},\n\n{quip}\n\n{status} Adding at least {min_ideas} ideas helps whoever's "
+        f"Hi {person['name']},\n\n" + (f"{countdown}\n\n" if countdown else "") + f"{quip}\n\n{status} Adding at least {min_ideas} ideas helps whoever's "
         f"buying for you.\n\nYour page: {url}\n"
     )
-    return f"🦌 {name}: your wish list needs you!", _wrap(name, inner), text
+    tag = f" ({countdown.rstrip('!')})" if countdown else ""
+    return f"🦌 {name}: your wish list needs you!{tag}", _wrap(name, inner), text
 
 
 # ---------------------------------------------------------------- nightly checks
