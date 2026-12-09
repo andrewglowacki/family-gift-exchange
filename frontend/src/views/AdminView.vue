@@ -157,6 +157,7 @@ const pinOptions = computed(() => {
 
 const blankPerson = (family = "") => ({
   id: null, name: "", email: "", family, participating: true, isAdmin: false, notifyOnChanges: false, pinnedTo: "",
+  notifyOnClaims: true, claimsShowName: true,
 });
 const openAdd = () => (editing.value = blankPerson());
 const openEdit = (p) => (editing.value = { ...p, pinnedTo: p.pinnedTo || "" });
@@ -168,6 +169,7 @@ async function savePerson() {
   const body = {
     ...(p.id ? { id: p.id } : {}), name: p.name, email: p.email, family: p.family, participating: p.participating,
     isAdmin: p.isAdmin, notifyOnChanges: p.isAdmin && p.notifyOnChanges, pinnedTo: p.pinnedTo || null,
+    notifyOnClaims: p.notifyOnClaims !== false, claimsShowName: p.claimsShowName !== false,
   };
   const res = await call("people", { people: [body] }, (r) => mergePeople(r.people),
     (r) => (r.people.length ? `${p.name} ${p.id ? "updated" : "added 🎄"}` : null));
@@ -209,6 +211,11 @@ async function doLink(send) {
   const res = await call("link", { id: p.id, kind, action, send }, (r) => r.person && mergePeople([r.person]),
     send ? `Sent to ${p.email} ✉️` : "New link made. Nothing was emailed.");
   if (res !== null) linking.value = null;
+}
+
+function toggleClaims(p) {
+  call("people", { people: [{ id: p.id, notifyOnClaims: !p.notifyOnClaims }] }, (r) => mergePeople(r.people),
+    !p.notifyOnClaims ? "They'll be told when two people pick the same person" : "Double-pick alerts turned off");
 }
 
 function toggleNotify(p) {
@@ -320,6 +327,8 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
                 <span v-if="p.isAdmin" class="badge badge-admin ms-1"><i class="bi bi-star-fill"></i> organizer</span>
                 <span v-if="!p.participating" class="badge bg-secondary ms-1">not participating</span>
                 <span v-if="p.isAdmin && p.notifyOnChanges" class="badge bg-info text-dark ms-1" title="Gets a morning summary of wish-list changes"><i class="bi bi-bell"></i></span>
+                <span v-if="p.isAdmin && !paired && p.notifyOnClaims" class="badge bg-warning text-dark ms-1"
+                  :title="`Told when two people pick the same person${p.claimsShowName ? '' : ' (without saying who was picked)'}`"><i class="bi bi-people"></i></span>
               </div>
               <div class="small text-muted">
                 {{ p.email }}
@@ -350,6 +359,7 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
                   <li v-if="p.ak"><button class="dropdown-item" @click="copy(adminUrl(p.ak), 'Organizer link')"><i class="bi bi-clipboard"></i> Copy organizer link</button></li>
                   <li><button class="dropdown-item" @click="link(p, 'admin', 'new')"><i class="bi bi-arrow-repeat"></i> Make new organizer link…</button></li>
                   <li><button class="dropdown-item" @click="toggleNotify(p)"><i class="bi bi-bell"></i> {{ p.notifyOnChanges ? "Stop" : "Start" }} daily list-change summary</button></li>
+                  <li v-if="!paired"><button class="dropdown-item" @click="toggleClaims(p)"><i class="bi bi-people"></i> {{ p.notifyOnClaims ? "Stop" : "Start" }} double-pick alerts</button></li>
                   <li v-if="p.id !== meId"><button class="dropdown-item text-danger" @click="demote(p)"><i class="bi bi-star"></i> Remove organizer access</button></li>
                 </template>
                 <template v-if="p.id !== meId">
@@ -582,6 +592,18 @@ const copyThisPage = () => copy(window.location.href, "Organizer link");
             <input v-model="editing.notifyOnChanges" class="form-check-input" type="checkbox" id="fn" />
             <label class="form-check-label" for="fn">Email them a daily summary (7 am) of wish-list changes</label>
           </div>
+          <template v-if="editing.isAdmin && !paired">
+            <div class="form-check ms-4">
+              <input v-model="editing.notifyOnClaims" class="form-check-input" type="checkbox" id="fc" />
+              <label class="form-check-label" for="fc">Email them when two people pick the same person to buy for</label>
+            </div>
+            <div v-if="editing.notifyOnClaims" class="form-check ms-5">
+              <input v-model="editing.claimsShowName" class="form-check-input" type="checkbox" id="fcn" />
+              <label class="form-check-label" for="fcn">Say who was picked
+                <span class="text-muted small">(off: "Dan and Eve are both buying for the same person")</span></label>
+              <div class="form-text">Their own name is never shown, so their presents stay a surprise.</div>
+            </div>
+          </template>
           <div v-if="paired && editing.participating" class="mt-3">
             <label class="form-label">Always gives to (optional)</label>
             <select v-model="editing.pinnedTo" class="form-select">

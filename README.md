@@ -30,7 +30,9 @@ from anywhere. Change its route with the `SETUP_ROUTE` repository variable if yo
   their list the member gets the full revised list by email **the next morning at 7**. Organizers see
   everyone's picks on the **Who's buying for whom** tab, and the same 7 am run emails the organizers if
   two or more people have picked the same person (only when that's new or has changed, so it isn't
-  repeated every day).
+  repeated every day). Each organizer can turn these alerts off, separately from the list-change summary, and
+  can choose not to be told *who* was picked ("Dan and Eve are both buying for the same person"). An organizer
+  is never shown their own name as the one picked.
 
 ### Emails
 * **Invitations** go to each member with organizers CC'd, and include the organizers' optional message.

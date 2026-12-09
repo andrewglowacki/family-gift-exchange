@@ -334,6 +334,31 @@ class ApiTests(unittest.TestCase):
         self.call("buyingFor", eve["pk"], ids=[cat["id"]])
         self.assertEqual(self.app.nightly_checks(), 0)
 
+    def test_claim_alert_preferences(self):
+        bob, cat, dan, eve = (self.add(n, "X") for n in ("Bob", "Cat", "Dan", "Eve"))
+        me = self.admin_state()["meId"]
+        organizers = [{"id": bob["id"], "isAdmin": True}, {"id": cat["id"], "isAdmin": True},
+                      {"id": dan["id"], "isAdmin": True}]
+        self.call("people", self.admin, people=organizers, ok=200)
+        st = {p["name"]: p for p in self.admin_state()["people"]}
+        self.assertTrue(st["Bob"]["notifyOnClaims"] and st["Bob"]["claimsShowName"])  # on by default
+        # Ann: alerts without names. Bob: no alerts. Cat: alerts with names (but is herself claimed). Dan: default.
+        self.call("people", self.admin, people=[{"id": me, "claimsShowName": False},
+                                                {"id": bob["id"], "notifyOnClaims": False}], ok=200)
+        self.call("settings", self.admin, mode="unpaired", ok=200)
+        self.call("launch", self.admin, ok=200)
+        for k in (dan["pk"], eve["pk"]):
+            self.call("buyingFor", k, ids=[cat["id"]], ok=200)
+        self.mail.sent.clear()
+        self.assertEqual(self.app.nightly_checks(), 3)
+        got = {m["to"][0]: m["text"] for m in self.mail.sent}
+        self.assertEqual(sorted(got), ["ann@x.com", "cat@x.com", "dan@x.com"])
+        self.assertIn("Dan and Eve are both buying for the same person", got["ann@x.com"])
+        self.assertIn("Dan and Eve are both buying for the same person", got["cat@x.com"])  # never her own name
+        self.assertIn("Cat is claimed by Dan and Eve", got["dan@x.com"])
+        for text in (got["ann@x.com"], got["cat@x.com"]):
+            self.assertNotIn("Cat", text.split("Members can't")[0].replace("Christmas", ""))
+
 
 class HandlerTests(unittest.TestCase):
     def test_gzip_and_schedule(self):

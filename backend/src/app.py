@@ -129,6 +129,11 @@ def _email(body):
     return value
 
 
+def _claims_prefs(p):
+    """(gets double-claim alerts, sees who was claimed): both on unless the organizer turned them off."""
+    return p.get("notifyOnClaims", True) is not False, p.get("claimsShowName", True) is not False
+
+
 def _participating(p):
     return p.get("participating", True)
 
@@ -246,6 +251,7 @@ class App:
     def admin_person(p):
         out = {k: p.get(k) for k in ("id", "name", "family", "email", "isAdmin", "participating", "notifyOnChanges",
                                      "pinnedTo", "gifts", "giftsUpdatedAt", "invitedAt", "lastRemindedAt")}
+        out["notifyOnClaims"], out["claimsShowName"] = _claims_prefs(p)
         out["pk"] = p.get("participantKey")
         out["ak"] = p.get("adminKey") if p.get("isAdmin") else None
         out["buyingFor"] = p.get("buyingFor") or []  # self-chosen, used in wish-lists-only mode
@@ -304,6 +310,7 @@ class App:
             "name": _str(body, "name", 80, required=True), "email": _email(body),
             "family": _str(body, "family", 60), "participating": _bool(body, "participating", True),
             "notifyOnChanges": _bool(body, "notifyOnChanges", False),
+            "notifyOnClaims": _bool(body, "notifyOnClaims", True), "claimsShowName": _bool(body, "claimsShowName", True),
         }
         self._issue_key(person, "participant")
         return person
@@ -449,7 +456,7 @@ class App:
                         person[field] = _str(item, field, max_len, required=field == "name")
                 if "email" in item:
                     person["email"] = _email(item)
-                for field in ("participating", "notifyOnChanges"):
+                for field in ("participating", "notifyOnChanges", "notifyOnClaims", "claimsShowName"):
                     if field in item:
                         person[field] = _bool(item, field)
             else:
@@ -672,8 +679,12 @@ class App:
         if conflicts:
             by_id = {p["id"]: p for p in people}
             for admin in (p for p in people if p.get("isAdmin") and p.get("adminKey")):
+                wants, show_names = _claims_prefs(admin)
+                if not wants:
+                    continue
                 try:
-                    self._send(admin["email"], claims_conflict_email(ex, conflicts, by_id, self.admin_url(admin)))
+                    self._send(admin["email"], claims_conflict_email(ex, conflicts, by_id, self.admin_url(admin),
+                                                                     show_names=show_names, viewer_id=admin["id"]))
                     sent += 1
                 except Exception:  # noqa: BLE001
                     log.exception("claims email failed for %s", admin["id"])

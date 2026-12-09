@@ -343,19 +343,37 @@ def reminder_email(person, exchange, url, quip, min_ideas, today=None):
 # ---------------------------------------------------------------- nightly checks
 
 
-def claims_conflict_email(exchange, conflicts, people_by_id, admin_url):
-    """conflicts: {receiverId: [giverId, ...]}: people claimed by more than one member."""
+def claims_conflict_email(exchange, conflicts, people_by_id, admin_url, show_names=True, viewer_id=None):
+    """conflicts: {receiverId: [giverId, ...]}: people claimed by more than one member.
+    show_names=False leaves out who was claimed (only the clashing buyers are named). The organizer reading it
+    never sees their own name as the claimed person, whatever the setting, so their presents stay a surprise."""
     name = exchange["name"]
 
     def who(pid):
         return people_by_id[pid]["name"] if pid in people_by_id else "someone who left"
 
-    rows = sorted(((who(r), sorted(who(g) for g in gs)) for r, gs in conflicts.items()), key=lambda x: x[0].lower())
+    def joined(names):
+        return ", ".join(names[:-1]) + " and " + names[-1]
+
+    def same(names):
+        return f"{joined(names)} are {'both' if len(names) == 2 else 'all'} buying for"
+
+    rows = []
+    for r, gs in conflicts.items():
+        givers = sorted(who(g) for g in gs)
+        hidden = not show_names or r == viewer_id
+        rows.append((hidden, "" if hidden else who(r), givers))
+    rows.sort(key=lambda x: (x[0], x[1].lower(), x[2]))
     items_h = "".join(
-        f"<li style=\"margin:6px 0\"><b>{e(r)}</b> is claimed by {e(', '.join(gs[:-1]) + ' and ' + gs[-1])}</li>"
-        for r, gs in rows
+        f"<li style=\"margin:6px 0\">{e(same(gs))} <b>the same person</b></li>" if hidden
+        else f"<li style=\"margin:6px 0\"><b>{e(r)}</b> is claimed by {e(joined(gs))}</li>"
+        for hidden, r, gs in rows
     )
-    items_t = "".join(f"  - {r} is claimed by {', '.join(gs[:-1])} and {gs[-1]}\n" for r, gs in rows)
+    items_t = "".join(
+        f"  - {same(gs)} the same person\n" if hidden
+        else f"  - {r} is claimed by {joined(gs)}\n"
+        for hidden, r, gs in rows
+    )
     url = f"{admin_url}?tab=pairs"
     inner = (
         "<p>Uh-oh: some people in this exchange have said they're buying for the <b>same person</b>.</p>"
